@@ -1,6 +1,7 @@
 #archive-dialog {
   width: min(54rem, calc(100% - 1.5rem));
   max-height: calc(100dvh - 1.5rem);
+  padding: 12px;
   overflow: auto;
 }
 
@@ -31,6 +32,12 @@
   padding: .65rem;
   border: 1px solid #bdc7bc;
   border-radius: .5rem;
+}
+
+.archive-removal-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: .35rem .75rem;
 }
 
 .archive-checkbox {

@@ -6,8 +6,8 @@ const { chromium } = require('playwright');
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH });
   try {
-    for (const width of [1280, 390]) {
-      const page = await browser.newPage({ viewport: { width, height: 840 } });
+    for (const [width, height] of [[1084, 692], [390, 840]]) {
+      const page = await browser.newPage({ viewport: { width, height } });
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
@@ -58,12 +58,26 @@ const { chromium } = require('playwright');
         await route.fulfill({json: {ok: true, requestId: request.requestId, data}});
       });
 
-      await page.goto('http://localhost/index.html');
+      await page.goto('http://localhost/index.html#folio');
       await page.locator('#archive-open').click();
       await page.getByText('No date-range archives yet.').waitFor();
       const dialog = page.getByRole('dialog', {name: 'Archive'});
       await dialog.getByRole('button', {name: 'Create archive'}).click();
       assert.equal(await dialog.getByRole('checkbox', {checked: true}).count(), 0);
+      const padding = await dialog.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft];
+      });
+      assert.deepEqual(padding, ['12px', '12px', '12px', '12px']);
+      const positions = await dialog.locator('.archive-removal-options label').evaluateAll((labels) =>
+        labels.map((label) => {
+          const {x, y} = label.getBoundingClientRect();
+          return [x, y];
+        }));
+      assert.equal(positions.length, 4);
+      assert.equal(new Set(positions.map(([, y]) => y)).size, width === 1084 ? 1 : 2);
+      assert.equal(positions[0][1], positions[1][1]);
+      assert.ok(positions[0][0] < positions[1][0]);
       await dialog.getByLabel('From', {exact: true}).fill('2026-11-01');
       await dialog.getByLabel('To', {exact: true}).fill('2026-11-30');
       await dialog.getByLabel('Archive name (optional)').fill('November rollover');

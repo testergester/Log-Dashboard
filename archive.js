@@ -241,10 +241,12 @@ globalThis.DashboardArchive = (() => {
     from.required = to.required = true;
     name.maxLength = 100;
     const choices = element("fieldset");
-    choices.append(element("legend", "Remove from active use after archiving"));
+    const categoryRow = element("div");
+    categoryRow.className = "archive-removal-options";
+    choices.append(element("legend", "Remove from active use after archiving"), categoryRow);
     const options = Object.fromEntries(categories.map((category) => {
       const [label, input] = checkbox(category, data.remove?.includes(category));
-      choices.append(label);
+      categoryRow.append(label);
       return [category, input];
     }));
     const selections = {};
