@@ -97,8 +97,21 @@ const MprModel = (() => {
   }
 
   function report(data, records, month, today) {
+    const archived = data.mprArchiveEvidence;
+    const closedMpr = new Set(archived?.closedMpr || []);
+    const lessonKeys = new Set(records.map((row) => row.key));
+    const activeLogs = new Set(data.logs.map((log) => recordKey(log.classId, log.date)));
+    const supplemental = new Set();
+    const logsWithEvidence = data.logs.slice();
+    for (const log of archived?.logs || []) {
+      const key = recordKey(log.classId, log.date);
+      if (log.date.startsWith(month) && lessonKeys.has(key) && !activeLogs.has(key) && !supplemental.has(key)) {
+        supplemental.add(key);
+        logsWithEvidence.push(log);
+      }
+    }
     const snapshot = get(records, "month|" + month);
-    const groups = snapshot?.groups || groupsFor(data, records, month);
+    const groups = snapshot?.groups || archived?.groups?.[month] || groupsFor(data, records, month);
     const profile = snapshot?.profile || get(records, "profile") || {};
     const weeklyOverrides = snapshot ? snapshot.weeklyOverrides || {} : get(records, "weeklyLoad") || {};
     const weeklyHours = Object.fromEntries(
@@ -116,7 +129,7 @@ const MprModel = (() => {
       date: value.date,
       label: [value.date, value.group || value.classId || value.kind].filter(Boolean).join(" · "),
     });
-    const logs = new Map(data.logs.map((log) => [recordKey(log.classId, log.date), log]));
+    const logs = new Map(logsWithEvidence.map((log) => [recordKey(log.classId, log.date), log]));
     const inMonth = records.filter(
       (row) => row.value.date?.startsWith(month) && row.value.date <= today && !row.value.removed,
     );
@@ -143,7 +156,7 @@ const MprModel = (() => {
         const attendees =
           value.category === "ECA"
             ? unique(
-                data.studentRecords
+                (supplemental.has(key) ? archived.marks : data.studentRecords)
                   .filter(
                     (r) =>
                       r.classId === log.classId &&
@@ -152,7 +165,9 @@ const MprModel = (() => {
                   )
                   .map((r) => r.studentId),
               ).map((id) => {
-                const student = data.students.find((s) => s.id === id);
+                const student = data.students.find((s) => s.id === id) ||
+                  (archived?.students || []).find((s) => s.id === id) ||
+                  (data.archivedStudents || []).find((s) => s.id === id);
                 const home = groups.find((g) => g.id === student?.officialGroupId);
                 return {
                   id,
@@ -176,7 +191,7 @@ const MprModel = (() => {
       (l) => l.date.startsWith(month) && l.date <= today && !missed(l.lessonStatus),
     )) {
       const key = recordKey(log.classId, log.date);
-      if (!get(records, key)) gaps.push({ text: "Review " + log.className + " on " + log.date + ".", key });
+      if (!closedMpr.has(key) && !get(records, key)) gaps.push({ text: "Review " + log.className + " on " + log.date + ".", key });
     }
     events.sort((a, b) => a.date.localeCompare(b.date));
     const select = (kind) => events.filter((e) => e.kind === kind);

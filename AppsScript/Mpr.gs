@@ -135,7 +135,12 @@ function saveMpr_(request) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    const sheet = spreadsheet_().getSheetByName(MPR_SHEET);
+    const spreadsheet = spreadsheet_();
+    const sheet = spreadsheet.getSheetByName(MPR_SHEET);
+    if (typeof archiveEvidence_ === 'function' &&
+        archiveEvidence_(spreadsheet, 'MPR').closedMpr.includes(key)) {
+      throw new Error('This MPR entry was archived. Open Archive to view it.');
+    }
     if (!sheet) throw new Error('Run setupMpr in Apps Script and reload the dashboard.');
     const row = findRow_(sheet, function (cells) {
       return cells[0] === key;

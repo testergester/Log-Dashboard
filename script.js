@@ -23,6 +23,8 @@ const state = {
   archivedStudents: [],
   enrollments: [],
   checklists: [],
+  archivedMeetings: [],
+  mprArchiveEvidence: null,
   studentRecords: [],
   studentsReady: false,
   meetingScheduleReady: false,
@@ -134,6 +136,8 @@ function updateAccess() {
   $("#endpoint-form").hidden = connected;
   $("#login-form").hidden = !connected || signedIn;
   $("#sign-out-button").hidden = !signedIn;
+  const archiveButton = $("#archive-open");
+  if (archiveButton) archiveButton.hidden = !signedIn;
   $("#add-class-button").disabled = !signedIn;
   $("#connection-state").textContent = signedIn ? "Connected" : connected ? "Sign in required" : "Not connected";
   $("#access-title").textContent = connected ? "Welcome back" : "Connect your teaching records";
@@ -160,7 +164,7 @@ async function request(action, fields = {}) {
 async function sendRequest(action, fields, requestId) {
   if (!state.endpoint) throw new Error("Add your Apps Script URL first.");
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
+  const timeout = setTimeout(() => controller.abort(), action === "archiveCommit" ? 180000 : 30000);
   let response;
   try {
     response = await fetch(state.endpoint, {
@@ -188,7 +192,13 @@ async function sendRequest(action, fields, requestId) {
     throw new Error("Apps Script did not return JSON. Check the web app URL and deployment.", {cause: error});
   }
   if (result.requestId !== requestId) throw new Error("Apps Script returned a mismatched response.");
-  if (!result.ok) throw new Error(result.error || "The request failed.");
+  if (!result.ok) {
+    const message = result.error || "The request failed.";
+    if (["saveLog", "saveChecklist", "saveMpr"].includes(action) && /was archived/.test(message)) {
+      globalThis.DashboardArchive?.open();
+    }
+    throw new Error(message);
+  }
   return result.data;
 }
 
@@ -198,6 +208,9 @@ function isSessionError(error) {
 
 function clearSession() {
   globalThis.MprDesk?.reset();
+  globalThis.DashboardArchive?.reset();
+  state.archivedMeetings = [];
+  state.mprArchiveEvidence = null;
   state.token = "";
   localStorage.removeItem(SESSION_STORAGE_KEY);
 }
@@ -236,7 +249,11 @@ function applyDashboardData(data, includeMpr = false) {
   if (!hasStudentData && studentKeys.some(key => data[key] !== undefined)) {
     throw new Error("Student records are incomplete. Run setupDashboard and redeploy Apps Script.");
   }
-  if (includeMpr) globalThis.MprDesk?.load(data.mprRecords, data.mprError);
+  if (includeMpr) {
+    state.mprArchiveEvidence = data.mprArchiveEvidence || null;
+    globalThis.MprDesk?.load(data.mprRecords, data.mprError);
+  }
+  if (Array.isArray(data.archivedMeetings)) state.archivedMeetings = data.archivedMeetings;
   state.classes = data.classes.map(item => ({...item, start: canonicalTime(item.start), end: canonicalTime(item.end),
     meetings: (item.meetings || [{weekday: item.weekday, start: item.start, end: item.end, room: item.room}])
       .map(meeting => ({...meeting, start: canonicalTime(meeting.start), end: canonicalTime(meeting.end)}))}));
@@ -271,7 +288,8 @@ function lessonsOn(date) {
   // The Timetable assigns active lessons to periods. A saved record may have
   // an older (or incorrect) time; it must not move a lesson into another slot.
   // Recorded snapshots remain available in lesson history and for archives.
-  const active = activeClassesOn(date).map(item => ({...item, date, archived: false}));
+  const active = activeClassesOn(date).map(item => ({...item, date, archived: false,
+    archiveId: state.archivedMeetings?.find(meeting => meeting.classId === item.id && meeting.date === date)?.archiveId}));
   const activeIds = new Set(active.map(item => item.id));
   const historicalIds = new Set([
     ...state.logs.filter(log => log.date === date).map(log => log.classId),
@@ -297,6 +315,7 @@ function logFor(id, date) {
 }
 
 function statusFor(item, date) {
+  if (item.archiveId) return ["View archived lesson", ""];
   const log = logFor(item.id, date);
   if (log) {
     const status = log.lessonStatus || "Done";
@@ -341,6 +360,10 @@ function classCard(item, date, hue) {
   status.textContent = label;
   button.append(time, main, status);
   button.addEventListener("click", () => {
+    if (item.archiveId && globalThis.DashboardArchive) {
+      globalThis.DashboardArchive.open(item.archiveId, item.id + " " + date);
+      return;
+    }
     if (state.pending || state.savingAll) return;
     saveDraft();
     saveChecklistDraft();
@@ -638,7 +661,7 @@ function showCustomLessonType(show) {
 }
 
 function renderLesson() {
-  const item = lessonsOn(state.selectedDate).find(value => value.id === state.selectedClassId);
+  const item = selectedLesson();
   $("#lesson-empty").hidden = Boolean(item);
   $("#lesson-form").hidden = !item;
   $("#edit-class-button").hidden = !item || item.archived;
@@ -687,7 +710,7 @@ function renderLesson() {
 }
 
 function selectedLesson() {
-  return lessonsOn(state.selectedDate).find(item => item.id === state.selectedClassId);
+  return lessonsOn(state.selectedDate).find(item => item.id === state.selectedClassId && !item.archiveId);
 }
 
 function checklistKey() {

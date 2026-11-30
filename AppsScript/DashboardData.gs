@@ -64,7 +64,15 @@ function loadDashboard_(includeMpr) {
     try { mprRecords = loadMpr_(mprSheet); }
     catch (error) { mprError = 'Could not read MprRecords. Review the MPR sheet for incomplete rows, then reload.'; }
   }
-  return {mprRecords: mprRecords, mprError: mprError, classes: classes, logs: logs, students: students, archivedStudents: archivedStudents, enrollments: enrollments,
+  const archive = typeof archiveEvidence_ === 'function'
+    ? archiveEvidence_(spreadsheet, includeMpr ? 'MPR' : 'Dashboard') : {students: [], closed: []};
+  const existingIds = new Set(students.concat(archivedStudents).map(function(student) { return student.id; }));
+  archive.students.forEach(function(student) {
+    if (existingIds.has(student.id)) return;
+    existingIds.add(student.id);
+    archivedStudents.push({id: student.id, ids: [student.id], name: student.name, officialGroupId: student.officialGroupId, groups: []});
+  });
+  return {archivedMeetings: archive.closed, mprArchiveEvidence: includeMpr ? archive : undefined, mprRecords: mprRecords, mprError: mprError, classes: classes, logs: logs, students: students, archivedStudents: archivedStudents, enrollments: enrollments,
     checklists: checklists, studentRecords: studentRecords, attendanceStorage: 'json-v1',
     meetingScheduleVersion: 1, studentArchiveVersion: 1, extendedAttendanceVersion: 1,
     lessonDetailsVersion: lessonDetailHeaders.join('|') === 'Unit|Lesson title|Notes for next class' ? 1 : 0,

@@ -1,0 +1,71 @@
+#archive-dialog {
+  width: min(54rem, calc(100% - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
+  overflow: auto;
+}
+
+#archive-dialog h3, #archive-dialog h4 {
+  margin-block: 1rem .4rem;
+}
+
+#archive-dialog p { margin-block: .45rem .8rem; }
+
+.archive-actions {
+  display: flex;
+  align-items: end;
+  gap: .6rem;
+  flex-wrap: wrap;
+  margin-block: .7rem;
+}
+
+.archive-actions label { flex: 1 1 10rem; }
+.archive-actions input { width: 100%; }
+
+#archive-dialog button[aria-pressed="true"] {
+  border-color: currentColor;
+  font-weight: 700;
+}
+
+#archive-dialog fieldset {
+  margin-block: .9rem;
+  padding: .65rem;
+  border: 1px solid #bdc7bc;
+  border-radius: .5rem;
+}
+
+.archive-checkbox {
+  display: flex;
+  align-items: center;
+  flex-direction: row-reverse;
+  justify-content: start;
+  gap: .5rem;
+  padding: .35rem;
+}
+
+.archive-checkbox input { margin: 0; }
+
+.archive-preview {
+  width: 100%;
+  border-collapse: collapse;
+}
+.archive-preview th, .archive-preview td {
+  padding: .55rem;
+  border-bottom: 1px solid #d2dbd0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.archive-card {
+  margin-block: .6rem;
+  padding: .7rem .85rem;
+  border: 1px solid #d2dbd0;
+  border-radius: .5rem;
+}
+.archive-card summary { cursor: pointer; font-weight: 600; }
+.archive-card h4 { margin-block-start: 0 !important; }
+.archive-card dt { font-weight: 600; }
+.archive-card dd {
+  margin: 0 0 .55rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -26,6 +26,7 @@ function saveChecklist_(request) {
   lock.waitLock(30000);
   try {
     const spreadsheet = spreadsheet_();
+    if (typeof requireUnarchivedMeeting_ === 'function') requireUnarchivedMeeting_(spreadsheet, classId, date);
     const classSheet = spreadsheet.getSheetByName(DASHBOARD.timetable);
     const lessonDay = (new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7 + 1;
     const classRowNumber = findRow_(classSheet, function(row) {
@@ -70,6 +71,11 @@ function saveChecklist_(request) {
     if (archiveSheet) rows_(archiveSheet).forEach(function(row) {
       if (previousIds.indexOf(row[0]) >= 0 && !studentNames[row[0]]) studentNames[row[0]] = row[1];
     });
+    if (typeof archiveEvidence_ === 'function' && previousIds.some(function(id) { return !studentNames[id]; })) {
+      archiveEvidence_(spreadsheet, 'Dashboard').students.forEach(function(student) {
+        if (previousIds.includes(student.id) && !studentNames[student.id]) studentNames[student.id] = student.name;
+      });
+    }
     if (ids.some(function(id) { return !studentNames[id]; })) {
       throw new Error('A student no longer exists. Reload the dashboard.');
     }

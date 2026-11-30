@@ -95,6 +95,9 @@ function doPost(e) {
       case 'login': data = login_(request); break;
       case 'logout': data = logout_(request); break;
       case 'load': requireSession_(request); data = loadDashboard_(request.includeMpr === true); break;
+      case 'archivePreview': requireSession_(request); data = archivePreview_(request); break;
+      case 'archiveCommit': requireSession_(request); data = archiveCommit_(request); break;
+      case 'archiveBrowse': requireSession_(request); data = archiveBrowser_(request); break;
       case 'saveMpr': requireSession_(request); data = saveMpr_(request); break;
       case 'saveClass': requireSession_(request); data = saveClass_(request); break;
       case 'archiveClass': requireSession_(request); data = archiveClass_(request); break;

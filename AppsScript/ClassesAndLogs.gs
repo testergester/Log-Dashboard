@@ -106,6 +106,7 @@ function saveLog_(request) {
   lock.waitLock(30000);
   try {
     const spreadsheet = spreadsheet_();
+    if (typeof requireUnarchivedMeeting_ === 'function') requireUnarchivedMeeting_(spreadsheet, classId, date);
     const classSheet = spreadsheet.getSheetByName(DASHBOARD.timetable);
     const lessonDay = (new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7 + 1;
     // A Sheets timetable may repeat a class ID for different weekdays.

@@ -20,6 +20,16 @@ The backend is split across these `.gs` files. Put **all of them in the same Goo
 
 Apps Script shares top-level functions across script files in one project, so no imports or build step are needed. After updating the project, run `setupDashboard()` and deploy a new web app version.
 
+## Date-range archive
+
+The Archive panel captures Students, Timetable, Logs and MPR in a timestamped tab in the same Sheet. The checkboxes control which records leave active use. Class rows with retained references are made inactive so kept attendance and group memberships remain usable. Official Timetable is saved as contextual information. The standard dashboard WeeklyView is generated from active groups.
+
+Enable **Google Sheets API v4** under **Services → Add a service** in the bound Apps Script project and keep its identifier as `Sheets`. Add `DateRangeArchive.gs` and `ArchiveMprModel.gs`, and update `AppsScript.gs`, `DashboardData.gs`, `ClassesAndLogs.gs`, `Attendance.gs` and `Mpr.gs` from the same release. `ArchiveMprModel.gs` mirrors the website's `mpr-model.js` so archived report totals and reviewed answers use the same calculation. No setup or student migration is needed for this feature. Redeploy the existing web app as a new version, keeping its URL, then publish the website.
+
+Read-only preview and browsing do not create archive tabs. An archive request verifies the saved values before applying the active-row changes in one Sheets API batch. Keep direct Sheet edits out of the short interval while a removal is running. Edits from the dashboard use the same script lock. A pending archive can be resumed with its original selections from **Saved archives**. If the source changed after preview, create a fresh preview. An archive marked complete can be browsed from the dashboard or opened in its Sheet tab.
+
+Use test data to verify **Logs** removal while keeping students and MPR, a partial-month preview, and browsing after completion before running the real archive.
+
 ## Monthly Performance Report update
 
 For an existing dashboard, open its Google Sheet and choose **Extensions → Apps Script**.

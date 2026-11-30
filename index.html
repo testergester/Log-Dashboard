@@ -12,14 +12,16 @@
   <script src="./crash-log.js?v=6bd59d855907" defer></script>
   <link rel="stylesheet" href="./lesson-studio.css?v=43ee533cb2d3">
   <link rel="stylesheet" href="./mpr.css?v=54ca323ecbcd">
-  <script src="./mpr-model.js?v=fe87694e7dcb" defer></script>
+  <script src="./mpr-model.js?v=d46178e8e963" defer></script>
   <script src="./mpr-lesson.js?v=58eef4776fc6" defer></script>
   <script src="./mpr-ui.js?v=fbd8d8784e63" defer></script>
   <script src="./lesson-studio.js?v=f2e5775eb2d5" defer></script>
-  <script src="./script.js?v=af68c23f8d6f" defer></script>
+  <script src="./script.js?v=1f6e58bf9366" defer></script>
   <link rel="stylesheet" href="./folio.css?v=cb52cfb26a45" id="folio-styles" disabled>
   <script src="./folio.js?v=656edd030e81" defer></script>
-  <meta name="dashboard-version" content="af68c23f8d6f">
+  <link rel="stylesheet" href="./archive.css?v=f1cd32f3480c">
+  <script src="./archive.js?v=096b994bcf67" defer></script>
+  <meta name="dashboard-version" content="1f6e58bf9366">
 </head>
 <body>
   <section id="week-preview" class="week-preview" role="region" aria-labelledby="week-preview-title" hidden>
@@ -47,6 +49,7 @@
         <a class="button button-quiet" id="new-ui-beta-link" href="./experiments/lumen-teaching-desk/">new UI BETTA</a>
         <span class="connection-state" id="connection-state">Not connected</span>
         <button type="button" class="button button-quiet" id="settings-button" aria-label="Connection settings">Settings</button>
+        <button type="button" class="button button-quiet" id="archive-open" hidden>Archive</button>
         <button type="button" class="button button-quiet" id="sign-out-button" hidden>Sign out</button>
       <a class="button button-quiet backup-link" href="./backups/dashboard-before-teaching-desk-2026-10-06/index.html">Previous design ↗</a></nav>
     </header>
@@ -413,6 +416,15 @@
       <p id="record-error" role="alert" class="dialog-error"></p>
       <div class="dialog-actions"><button type="button" id="record-cancel" class="button button-quiet">Cancel</button><button type="submit" id="record-confirm" class="button button-primary">Save changes</button></div>
     </form>
+  </dialog>
+  <dialog id="archive-dialog" aria-labelledby="archive-title">
+    <header class="dialog-heading"><h2 id="archive-title">Archive</h2><button type="button" id="archive-close" class="button button-quiet">Close</button></header>
+    <nav class="archive-actions" aria-label="Archive sections">
+      <button type="button" id="archive-browse" class="button button-quiet" aria-pressed="true">Saved archives</button>
+      <button type="button" id="archive-new" class="button button-quiet" aria-pressed="false">Create archive</button>
+    </nav>
+    <p id="archive-message" role="status"></p>
+    <div id="archive-content"></div>
   </dialog>
   <dialog id="diagnostics-dialog" aria-labelledby="diagnostics-title">
     <div class="dialog-heading"><h2 id="diagnostics-title">Settings &amp; activity log</h2><button type="button" class="button button-quiet" id="diagnostics-close">Close</button></div>
