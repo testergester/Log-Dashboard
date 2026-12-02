@@ -87,7 +87,7 @@
 .week-day, .week-day[aria-current="date"] { background: transparent; box-shadow: none; border: 0; padding: 4px 0; border-radius: 10px; }
 .week-day:hover { background: var(--paper); }
 .week-day .day-number { width: 28px; height: 28px; margin-top: 5px; }
-.schedule-surface .surface-heading { display: flex; border-block: 1px solid var(--line); padding: 12px 16px; }
+.schedule-surface .surface-heading { border-block: 1px solid var(--line); padding: 12px 16px; }
 .schedule-surface h2, .student-panel-heading h2 { font-size: 17px; letter-spacing: -.035em; }
 .count-chip, .checklist-stat { border-radius: 20px; padding: 3px 8px; }
 .count-chip { background: var(--sun); color: var(--navy); }

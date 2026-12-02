@@ -615,6 +615,14 @@ dialog::backdrop { background: #13284a8c; }
   }
 }
 
+.schedule-surface .schedule-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .55rem .75rem;
+}
+.schedule-heading .count-chip { white-space: nowrap; }
+.schedule-heading #import-timetable { grid-column: 1 / -1; justify-self: start; }
+
 #timetable-import-dialog { width: min(40rem, calc(100vw - 2rem)); max-height: 88dvh; padding: 1.25rem; overflow: auto; }
 #import-inputs, #import-review { display: grid; gap: .75rem; }
 #import-inputs[hidden], #import-review[hidden] { display: none; }
