@@ -29,12 +29,12 @@ function saveChecklist_(request) {
     if (typeof requireUnarchivedMeeting_ === 'function') requireUnarchivedMeeting_(spreadsheet, classId, date);
     const classSheet = spreadsheet.getSheetByName(DASHBOARD.timetable);
     const lessonDay = (new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7 + 1;
-    const classRowNumber = findRow_(classSheet, function(row) {
+    const classRows = timetableRows_(classSheet);
+    const classRow = classRows.find(function(row) {
       return row[0] === classId && String(row[7]).toLowerCase() !== 'false' &&
         classMeetingsFromRow_(row).some(function(meeting) { return meeting.weekday === lessonDay; });
-    }) || findRow_(classSheet, function(row) { return row[0] === classId; });
-    if (!classRowNumber) throw new Error('Class no longer exists. Reload the dashboard.');
-    const classRow = classSheet.getRange(classRowNumber, 1, 1, DASHBOARD.timetableHeaders.length).getDisplayValues()[0];
+    }) || classRows.find(function(row) { return row[0] === classId; });
+    if (!classRow) throw new Error('Class no longer exists. Reload the dashboard.');
     const checklistSheet = spreadsheet.getSheetByName(DASHBOARD.checklists);
     const checklistRowNumbers = findDateRows_(checklistSheet, classId, date);
     // Use the last matching row as the canonical record. A locked re-check

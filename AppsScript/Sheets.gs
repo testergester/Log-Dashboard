@@ -1,6 +1,6 @@
 function ensureDashboardTabs_(spreadsheet) {
   if (!spreadsheet) throw new Error('The dashboard spreadsheet is unavailable. Run setupDashboard again.');
-  ensureTab_(spreadsheet, DASHBOARD.timetable, DASHBOARD.timetableHeaders);
+  ensureTimetableSheetSchema(spreadsheet.getSheetByName(DASHBOARD.timetable) || spreadsheet.insertSheet(DASHBOARD.timetable));
   ensureTab_(spreadsheet, DASHBOARD.logs, DASHBOARD.logHeaders);
   ensureArchivedLessonLogs_(spreadsheet);
   ensureTab_(spreadsheet, DASHBOARD.students, DASHBOARD.studentHeaders);
@@ -102,4 +102,84 @@ function findRow_(sheet, match) {
   const data = rows_(sheet);
   for (let index = 0; index < data.length; index++) if (match(data[index])) return index + 2;
   return 0;
+}
+
+function timetableColumns_(sheet) {
+  return sheet.getLastColumn() ? sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0] : [];
+}
+
+// A narrow editor entry point for upgrading an existing deployment.
+function upgradeTimetableHeaders() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    ensureTimetableSheetSchema(spreadsheet_().getSheetByName(DASHBOARD.timetable));
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+}
+
+// Call inside a writer's script lock, or during explicit setup.
+function ensureTimetableSheetSchema(sheet) {
+  const headers = timetableColumns_(sheet);
+  const required = DASHBOARD.timetableHeaders;
+  const missing = required.filter(function(header) {
+    if (headers.indexOf(header) !== headers.lastIndexOf(header)) throw new Error('Duplicate timetable column: ' + header);
+    return !headers.includes(header);
+  });
+  if (missing.length) {
+    const width = headers.length + missing.length;
+    if (width > sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
+    sheet.getRange(1, headers.length + 1, 1, missing.length).setValues([missing]);
+  }
+  return headers.concat(missing);
+}
+
+function timetableRows_(sheet) {
+  const data = rows_(sheet);
+  if (!data.length) return [];
+  const headers = timetableColumns_(sheet);
+  const indices = DASHBOARD.timetableHeaders.map(function(header) { return headers.indexOf(header); });
+  return data.map(function(row) { return indices.map(function(index) { return index < 0 ? '' : row[index]; }); });
+}
+
+function timetableClass_(row) {
+  const meetings = classMeetingsFromRow_(row);
+  return Object.assign({id:row[0], name:row[1], subject:row[2], meetings:meetings,
+    active:String(row[7]).toLowerCase() !== 'false', updatedAt:row[8]}, meetings[0]);
+}
+
+// setValues interprets strings beginning with = as formulas. Retain the distinction
+// between literal text and formulas when rewriting a rectangular batch.
+function timetableWritableRows_(sheet, headers) {
+  const height = sheet.getLastRow() - 1;
+  if (height < 1) return [];
+  const range = sheet.getRange(2, 1, height, headers.length);
+  const formulas = range.getFormulas();
+  return range.getValues().map(function(row, i) {
+    return row.map(function(value, j) {
+      return formulas[i][j] || (typeof value === 'string' && value.startsWith('=') ? "'" + value : value);
+    });
+  });
+}
+
+function timetableCells_(headers, previous, values) {
+  const row = previous ? previous.slice() : Array(headers.length).fill('');
+  values.forEach(function(value, index) { row[headers.indexOf(DASHBOARD.timetableHeaders[index])] = value; });
+  return row;
+}
+
+function timetableDetails_(input, start, end) {
+  const shift = input.shift || (start >= '13:00' ? 'Afternoon' : 'Morning');
+  const period = Number(input.periodNumber || Math.max(1, Math.round((timeMinutes_(start) - (shift === 'Afternoon' ? 780 : 480)) / 50) + 1));
+  const type = input.type || 'regular';
+  const grade = input.grade === '' || input.grade == null ? '' : Number(input.grade);
+  const hours = Number(input.hours || 1);
+  if (!['Morning','Afternoon'].includes(shift) || !Number.isInteger(period) || period < 1 || period > 24 ||
+      !['regular','eca','mc'].includes(type) || (grade !== '' && (!Number.isInteger(grade) || grade < 1 || grade > 12)) ||
+      !Number.isFinite(hours) || hours <= 0 || hours > 24) throw new Error('Check the shift, period, grade and hours for this lesson.');
+  return {shift:shift, periodNumber:period, timeRange:start + '–' + end, type:type, grade:grade, hours:hours};
+}
+
+function timetableRevision_(sheet) {
+  return archiveHash_(timetableRows_(sheet).map(function(row) { return row.map(function(cell) { return cell || ''; }); }));
 }

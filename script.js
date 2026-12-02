@@ -35,6 +35,7 @@ const state = {
   rosterAuditBusy: false,
   selectedDate: todayInTashkent(),
   selectedClassId: "",
+  selectedStart: "",
   selectedStudentId: "",
   view: "day",
   groupFilter: "",
@@ -164,7 +165,7 @@ async function request(action, fields = {}) {
 async function sendRequest(action, fields, requestId) {
   if (!state.endpoint) throw new Error("Add your Apps Script URL first.");
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), action === "archiveCommit" ? 180000 : 30000);
+  const timeout = setTimeout(() => controller.abort(), ["archiveCommit","extractTimetable","replaceTimetable"].includes(action) ? 180000 : 30000);
   let response;
   try {
     response = await fetch(state.endpoint, {
@@ -281,7 +282,7 @@ function activeClassesOn(date) {
   const day = weekday(date);
   return state.classes.filter(item => item.active).flatMap(item => (item.meetings || [{weekday: item.weekday, start: item.start, end: item.end, room: item.room}])
     .filter(meeting => Number(meeting.weekday) === day)
-    .map(meeting => ({...item, weekday: day, start: meeting.start, end: meeting.end, room: meeting.room})));
+    .map(meeting => ({...item, ...meeting, weekday: day})));
 }
 
 function lessonsOn(date) {
@@ -338,7 +339,7 @@ function classCard(item, date, hue) {
   button.type = "button";
   button.className = "schedule-card";
   button.style.setProperty("--group-hue", hue || "210");
-  const selected = state.selectedClassId === item.id && state.selectedDate === date;
+  const selected = state.selectedClassId === item.id && state.selectedDate === date && (!state.selectedStart || state.selectedStart === item.start);
   button.classList.toggle("is-selected", selected);
   button.setAttribute("aria-pressed", String(selected));
   const time = document.createElement("span");
@@ -370,6 +371,7 @@ function classCard(item, date, hue) {
     if (state.selectedClassId !== item.id) $("#student-search").value = "";
     state.selectedDate = date;
     state.selectedClassId = item.id;
+    state.selectedStart = item.start;
     render();
     if (typeof matchMedia !== "undefined" && matchMedia("(max-width: 700px)").matches) $("#group-view").scrollIntoView({block: "start"});
   });
@@ -408,17 +410,32 @@ function filteredLessons(date) {
 
 // Keep the school periods even when no lesson is assigned to a slot.
 function schoolPeriods(dates) {
-  const clock = value => String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
-  const periods = new Map(Array.from({length: 6}, (_, index) => {
-    const start = clock(480 + index * 50), end = clock(525 + index * 50);
-    return [start + "|" + end, {start, end, number: index + 1}];
-  }));
-  // Preserve exceptional or historical meeting times instead of hiding them.
-  dates.forEach(date => lessonsOn(date).forEach(item => {
-    const key = item.start + "|" + item.end;
-    if (!periods.has(key)) periods.set(key, {start: item.start, end: item.end, number: null});
-  }));
-  return [...periods.values()].sort((a, b) => minutes(a.start) - minutes(b.start) || minutes(a.end) - minutes(b.end));
+  const weekly = state.classes.filter(item => item.active).flatMap(item => item.meetings || [item]);
+  return timetablePeriods(weekly, dates.flatMap(lessonsOn));
+}
+
+function shiftHeading(shift, lessons, periods) {
+  const heading = document.createElement("h3");
+  heading.className = "shift-heading";
+  const count = lessons.filter(item => slotShift(item.shift,item.start) === shift).length;
+  const cutoff = periods.filter(period => period.shift === shift).reduce((last,p) => p.end > last ? p.end : last,"");
+  heading.textContent = shift + " Shift · " + count + (count === 1 ? " class" : " classes") +
+    (shift === "Afternoon" ? " · until " + cutoff : "");
+  return heading;
+}
+
+function afternoonButton(periods) {
+  const button = document.createElement("button");
+  const afternoon = periods.filter(period => period.shift === "Afternoon");
+  button.type = "button";
+  button.className = "button button-quiet add-afternoon";
+  button.textContent = afternoon.length ? "+ Add later afternoon class" : "+ Add Afternoon Class";
+  button.addEventListener("click", () => {
+    const number = Math.min(13,Math.max(0,...afternoon.map(p => p.number)) + 1);
+    closeWeekPreview();
+    openClassDialog(null, {shift:"Afternoon",number,...bellTime("Afternoon",number)});
+  });
+  return button;
 }
 
 function periodLabel(period) {
@@ -434,13 +451,15 @@ function renderSchedule() {
   $("#schedule-kicker").textContent = "DAILY TIMETABLE";
   $("#schedule-title").textContent = "Day plan";
   $("#class-count").textContent = lessons.length + (lessons.length === 1 ? " class" : " classes");
-  schoolPeriods([date]).forEach(period => {
+  const periods = schoolPeriods([date]);
+  periods.forEach((period,index) => {
+    if (period.shift !== periods[index-1]?.shift) list.append(shiftHeading(period.shift,lessons,periods));
     const slot = document.createElement("section");
     slot.className = "day-period";
     const heading = document.createElement("h3");
     heading.textContent = periodLabel(period) + " · " + period.start + "–" + period.end;
     slot.append(heading);
-    const items = lessons.filter(item => item.start === period.start && item.end === period.end);
+    const items = lessons.filter(item => slotShift(item.shift,item.start) === period.shift && item.start === period.start && item.end === period.end);
     items.forEach(item => slot.append(classCard(item, date, groupHues.get(String(item.id)))));
     if (!items.length) {
       const empty = document.createElement("p");
@@ -450,6 +469,7 @@ function renderSchedule() {
     }
     list.append(slot);
   });
+  list.append(afternoonButton(periods));
 }
 
 function renderClassFilters() {
@@ -509,7 +529,8 @@ function renderWeekGrid(container, dates) {
   });
   grid.append(headerRow);
 
-  orderedPeriods.forEach(period => {
+  orderedPeriods.forEach((period,index) => {
+    if (period.shift !== orderedPeriods[index-1]?.shift) grid.append(shiftHeading(period.shift,dates.flatMap(filteredLessons),orderedPeriods));
     const row = document.createElement("div");
     row.className = "week-grid-row";
     row.setAttribute("role", "row");
@@ -522,7 +543,7 @@ function renderWeekGrid(container, dates) {
     start.append(time);
     row.append(start);
     dates.forEach((date, dayIndex) => {
-      const items = filteredLessons(date).filter(item => item.start === period.start && item.end === period.end)
+      const items = filteredLessons(date).filter(item => slotShift(item.shift,item.start) === period.shift && item.start === period.start && item.end === period.end)
         .sort((left, right) => String(left.name).localeCompare(String(right.name)));
       const cell = document.createElement("div");
       cell.className = "week-grid-cell";
@@ -541,7 +562,7 @@ function renderWeekGrid(container, dates) {
     });
     grid.append(row);
   });
-  container.append(grid);
+  container.append(grid,afternoonButton(orderedPeriods));
 }
 
 function weekGridHeading(text, className) {
@@ -557,7 +578,7 @@ function weekClassButton(item, date, hue) {
   button.type = "button";
   button.className = "week-class-button";
   button.style.setProperty("--group-hue", hue || "210");
-  button.classList.toggle("is-selected", state.selectedClassId === item.id && state.selectedDate === date);
+  button.classList.toggle("is-selected", state.selectedClassId === item.id && state.selectedDate === date && (!state.selectedStart || state.selectedStart === item.start));
   button.setAttribute("aria-label", item.name + ", " + formatDate(date, {weekday: "long"}) + ", " + item.start + "–" + item.end);
   const name = document.createElement("strong");
   name.textContent = item.name;
@@ -572,6 +593,7 @@ function weekClassButton(item, date, hue) {
     saveChecklistDraft();
     state.selectedDate = date;
     state.selectedClassId = item.id;
+    state.selectedStart = item.start;
     $("#student-search").value = "";
     closeWeekPreview();
     render();
@@ -710,7 +732,8 @@ function renderLesson() {
 }
 
 function selectedLesson() {
-  return lessonsOn(state.selectedDate).find(item => item.id === state.selectedClassId && !item.archiveId);
+  const meetings = lessonsOn(state.selectedDate).filter(item => item.id === state.selectedClassId && !item.archiveId);
+  return meetings.find(item => item.start === state.selectedStart) || meetings[0];
 }
 
 function checklistKey() {
@@ -1271,6 +1294,7 @@ function changeDate(date) {
   saveDraft();
   saveChecklistDraft();
   state.selectedDate = date;
+  state.selectedStart = "";
   if (!filteredLessons(date).some(item => item.id === state.selectedClassId)) state.selectedClassId = filteredLessons(date)[0]?.id || "";
   render();
 }
@@ -1299,6 +1323,10 @@ function openClassDialog(item, defaults = {}) {
     $("#class-start").value = defaults.start || "";
     $("#class-end").value = defaults.end || "";
   }
+  const start = $("#class-start").value;
+  $("#class-shift").value = slotShift(item?.shift || defaults.shift,start);
+  $("#class-period").value = item?.periodNumber || defaults.number || (start ? nearestPeriod($("#class-shift").value,start) : 1);
+  $("#class-form").dataset.original = item ? JSON.stringify({weekday:item.weekday,start:item.start,updatedAt:item.updatedAt}) : "";
   updateAddClassMeetingButton();
   $("#class-dialog").showModal();
   $("#class-name").focus();
@@ -1643,7 +1671,9 @@ if (typeof window !== "undefined") window.addEventListener("resize", () => {
 });
 $("#add-class-button").addEventListener("click", () => openClassDialog(null));
 $("#edit-class-button").addEventListener("click", () => {
-  const item = state.classes.find(value => value.id === state.selectedClassId && value.active);
+  const selected = selectedLesson();
+  const item = state.classes.find(value => value.id === selected?.id && value.active &&
+    (value.meetings || [value]).some(meeting => Number(meeting.weekday) === weekday(state.selectedDate) && meeting.start === selected.start));
   if (item) openClassDialog(item);
 });
 $("#close-dialog").addEventListener("click", () => $("#class-dialog").close());
@@ -1654,11 +1684,22 @@ $("#class-dialog").addEventListener("click", event => {
   if (event.target === $("#class-dialog")) $("#class-dialog").close();
 });
 
+function setClassBellTimes() {
+  const period = Number($("#class-period").value);
+  if (!Number.isInteger(period) || period < 1) return;
+  const bell = bellTime($("#class-shift").value,period);
+  $("#class-start").value = bell.start;
+  $("#class-end").value = bell.end;
+}
+$("#class-period").addEventListener("change",setClassBellTimes);
+$("#class-shift").addEventListener("change",setClassBellTimes);
 $("#class-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (state.pending) return;
   const item = {
     id: $("#class-id").value || undefined,
+    original: JSON.parse($("#class-form").dataset.original || "null"),
+    shift:$("#class-shift").value, periodNumber:Number($("#class-period").value),
     requestedId: !$("#class-id").value && !$("#random-group-id").checked
       ? $("#custom-group-id").value.trim() : undefined,
     name: $("#class-name").value.trim(),
@@ -1708,10 +1749,12 @@ $("#class-form").addEventListener("submit", async event => {
     const saved = await request("saveClass", {token: state.token, class: item});
     $("#class-dialog").close();
     state.selectedClassId = saved.id;
+    state.selectedStart = saved.start;
     if (!saved.meetings.some(meeting => Number(meeting.weekday) === weekday(state.selectedDate))) {
       state.selectedDate = addDays(mondayOf(state.selectedDate), Number(item.weekday) - 1);
     }
-    upsert(state.classes, existing => existing.id === saved.id, saved);
+    upsert(state.classes, existing => existing.active && existing.id === saved.id && item.original &&
+      existing.weekday === item.original.weekday && existing.start === item.original.start, saved);
     finishWrite("Class saved.");
   } catch (error) { if (typeof window !== "undefined") window.CrashLog?.record(error);
     if (isSessionError(error)) {
@@ -1735,10 +1778,11 @@ $("#archive-class-button").addEventListener("click", async () => {
   state.pending = true;
   $("#archive-class-button").disabled = true;
   try {
-    const saved = await request("archiveClass", {token: state.token, classId: id});
+    const original = JSON.parse($("#class-form").dataset.original);
+    const saved = await request("archiveClass", {token: state.token, classId: id, original});
     $("#class-dialog").close();
     state.selectedClassId = "";
-    const archived = state.classes.find(item => item.id === saved.id);
+    const archived = state.classes.find(item => item.active && item.id === saved.id && item.weekday === original.weekday && item.start === original.start);
     if (archived) Object.assign(archived, {active: false, updatedAt: saved.updatedAt});
     finishWrite("Class archived.");
   } catch (error) { if (typeof window !== "undefined") window.CrashLog?.record(error);

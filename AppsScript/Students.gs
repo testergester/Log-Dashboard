@@ -13,7 +13,7 @@ function saveStudent_(request) {
     if (!editingId && !classId) throw new Error('Choose an official group for the new student.');
     if (classId) {
       const classSheet = spreadsheet.getSheetByName(DASHBOARD.timetable);
-      const classRow = findRow_(classSheet, function(row) { return row[0] === classId && String(row[7]).toLowerCase() !== 'false'; });
+      const classRow = timetableRows_(classSheet).find(function(row) { return row[0] === classId && String(row[7]).toLowerCase() !== 'false'; });
       if (!classRow) throw new Error('Choose an active class.');
     }
     const officialGroupId = rowNumber ? sheet.getRange(rowNumber, 4).getDisplayValue() : classId;
@@ -128,7 +128,7 @@ function recoverArchivedStudents() {
     const archive = ensureArchivedStudents_(spreadsheet);
     const students = spreadsheet.getSheetByName(DASHBOARD.students);
     const enrollments = spreadsheet.getSheetByName(DASHBOARD.enrollments);
-    const activeClasses = new Set(rows_(spreadsheet.getSheetByName(DASHBOARD.timetable))
+    const activeClasses = new Set(timetableRows_(spreadsheet.getSheetByName(DASHBOARD.timetable))
       .filter(function(row) { return row[0] && String(row[7]).toLowerCase() !== 'false'; })
       .map(function(row) { return row[0]; }));
     const rows = rows_(archive);
@@ -266,7 +266,7 @@ function fillMissingStudentIds_(spreadsheet, firstRow, lastRow) {
     const rows = sheet.getRange(start, 1, end - start + 1, DASHBOARD.studentHeaders.length).getDisplayValues();
     const idFormulas = sheet.getRange(start, 1, rows.length, 1).getFormulas();
     const usedIds = new Set(rows_(sheet).map(function(row) { return row[0]; }).filter(Boolean));
-    const activeGroups = new Set(rows_(spreadsheet.getSheetByName(DASHBOARD.timetable))
+    const activeGroups = new Set(timetableRows_(spreadsheet.getSheetByName(DASHBOARD.timetable))
       .filter(function(row) { return row[0] && String(row[7]).toLowerCase() !== 'false'; })
       .map(function(row) { return row[0]; }));
     const generated = [];
@@ -321,7 +321,7 @@ function setEnrollment_(request) {
   lock.waitLock(30000);
   try {
     const spreadsheet = spreadsheet_();
-    const classRow = findRow_(spreadsheet.getSheetByName(DASHBOARD.timetable), function(row) {
+    const classRow = timetableRows_(spreadsheet.getSheetByName(DASHBOARD.timetable)).find(function(row) {
       return row[0] === classId && String(row[7]).toLowerCase() !== 'false';
     });
     if (!classRow) throw new Error('Choose an active class.');

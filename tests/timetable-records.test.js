@@ -13,7 +13,8 @@ function sheet(name, data) {
     }; }
   };
 }
-const timetable = sheet('Timetable', [Array(10).fill('Header'),
+const timetableHeaders = ['Class ID','Class name','Subject','Weekday','Start time','End time','Room','Active','Updated at','Additional meetings JSON'];
+const timetable = sheet('Timetable', [timetableHeaders,
   ['11A','11A','English',3,'08:50','09:35','Wednesday room',true,'',''],
   ['11A','11A','English',4,'09:40','10:25','Thursday room',true,'',''],
   ['9D','9D','English',1,'11:20','12:05','Archived room',false,'',''],
@@ -27,7 +28,7 @@ sheet('StudentMeetingRecords',[Array(8).fill('Header')]);
 const context=vm.createContext({
   DASHBOARD:{timetable:'Timetable',logs:'LessonLogs',checklists:'AttendanceChecklists',students:'Students',
     enrollments:'ClassStudents',studentRecords:'StudentMeetingRecords',archivedStudents:'ArchivedStudents',
-    timetableHeaders:Array(10),logHeaders:Array(15),checklistHeaders:Array(5)},
+    timetableHeaders,logHeaders:Array(15),checklistHeaders:Array(5)},
   LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},
   Utilities:{getUuid:()=> 'revision'},
   SpreadsheetApp:{flush(){}},

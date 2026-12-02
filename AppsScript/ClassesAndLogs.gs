@@ -32,12 +32,13 @@ function saveClass_(request) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    const rowNumber = findRow_(sheet, function(row) { return row[0] === id; });
-    if (editingId && !rowNumber) throw new Error('Class no longer exists. Reload the dashboard.');
-    if (!editingId && rowNumber) throw new Error('That group ID is already in use. Choose another one.');
-    if (rowNumber && String(sheet.getRange(rowNumber, 8).getValue()).toLowerCase() === 'false') throw new Error('Archived classes cannot be edited.');
-    const conflict = rows_(sheet).filter(function(row) {
-      return row[0] !== id && String(row[7]).toLowerCase() !== 'false';
+    const headers = ensureTimetableSheetSchema(sheet);
+    const rows = timetableRows_(sheet);
+    const index = timetableEditIndex_(rows,id,item.original);
+    if (editingId && index < 0) throw new Error('Class no longer exists. Reload the dashboard.');
+    if (!editingId && rows.some(function(row) { return row[0] === id; })) throw new Error('That group ID is already in use. Choose another one.');
+    const conflict = rows.filter(function(row,i) {
+      return i !== index && row[0] && String(row[7]).toLowerCase() !== 'false';
     }).map(function(row) {
       return {name: row[1], meetings: classMeetingsFromRow_(row)};
     }).find(function(existing) {
@@ -47,17 +48,29 @@ function saveClass_(request) {
       }); });
     });
     if (conflict) throw new Error('A meeting overlaps with ' + conflict.name + '.');
-    const row = [id, name, subject, weekday, start, end, room, true, timestamp_(), JSON.stringify(meetings.slice(1))];
-    if (rowNumber) sheet.getRange(rowNumber, 1, 1, row.length).setValues([row]);
-    else sheet.appendRow(row);
-    sortTimetable_(sheet);
+    const previous = index >= 0 ? timetableClass_(rows[index]) : {};
+    const details = timetableDetails_(Object.assign({},previous,item), start, end);
+    const row = [id,name,subject,weekday,start,end,room,true,timestamp_(),JSON.stringify(meetings.slice(1)),
+      details.shift,details.periodNumber,details.timeRange,details.type,details.grade,details.hours];
+    const target = index >= 0 ? index + 2 : sheet.getLastRow() + 1;
+    const before = index >= 0 ? timetableWritableRows_(sheet,headers)[index] : null;
+    sheet.getRange(target,1,1,headers.length).setValues([timetableCells_(headers,before,row)]);
     SpreadsheetApp.flush();
     refreshWeeklyView_(spreadsheet);
-    return {id: id, name: name, subject: subject, weekday: weekday, start: start,
-      end: end, room: room, meetings: meetings, active: true, updatedAt: row[8]};
+    return timetableClass_(row);
   } finally {
     lock.releaseLock();
   }
+}
+
+function timetableEditIndex_(rows,id,original) {
+  const matches = rows.map(function(row,i) { return {row:row,i:i}; }).filter(function(entry) {
+    const row = entry.row;
+    return row[0] === id && String(row[7]).toLowerCase() !== 'false' && (!original ||
+      (Number(row[3]) === Number(original.weekday) && storedTime_(row[4]) === original.start && row[8] === original.updatedAt));
+  });
+  if (matches.length > 1) throw new Error('Select the specific meeting in the timetable before editing.');
+  return matches.length ? matches[0].i : -1;
 }
 
 function archiveClass_(request) {
@@ -68,10 +81,14 @@ function archiveClass_(request) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    const rowNumber = findRow_(sheet, function(row) { return row[0] === id; });
-    if (!rowNumber) throw new Error('Class no longer exists. Reload the dashboard.');
+    const headers = ensureTimetableSheetSchema(sheet);
+    const index = timetableEditIndex_(timetableRows_(sheet),id,request.original);
+    if (index < 0) throw new Error('Class no longer exists. Reload the dashboard.');
     const updatedAt = timestamp_();
-    sheet.getRange(rowNumber, 8, 1, 2).setValues([[false, updatedAt]]);
+    const row = timetableWritableRows_(sheet,headers)[index];
+    row[headers.indexOf('Active')] = false;
+    row[headers.indexOf('Updated at')] = updatedAt;
+    sheet.getRange(index + 2,1,1,headers.length).setValues([row]);
     refreshWeeklyView_(spreadsheet);
     return {id: id, archived: true, updatedAt: updatedAt};
   } finally {
@@ -111,12 +128,12 @@ function saveLog_(request) {
     const lessonDay = (new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7 + 1;
     // A Sheets timetable may repeat a class ID for different weekdays.
     // Prefer the actual day's row over the first row carrying that ID.
-    const classRowNumber = findRow_(classSheet, function(row) {
+    const classRows = timetableRows_(classSheet);
+    const classRow = classRows.find(function(row) {
       return row[0] === classId && String(row[7]).toLowerCase() !== 'false' &&
         classMeetingsFromRow_(row).some(function(meeting) { return meeting.weekday === lessonDay; });
-    }) || findRow_(classSheet, function(row) { return row[0] === classId; });
-    if (!classRowNumber) throw new Error('Class no longer exists. Reload the dashboard.');
-    const classRow = classSheet.getRange(classRowNumber, 1, 1, DASHBOARD.timetableHeaders.length).getDisplayValues()[0];
+    }) || classRows.find(function(row) { return row[0] === classId; });
+    if (!classRow) throw new Error('Class no longer exists. Reload the dashboard.');
     const logSheet = spreadsheet.getSheetByName(DASHBOARD.logs);
     const rowNumber = findDateRow_(logSheet, classId, date);
     if (!rowNumber && String(classRow[7]).toLowerCase() === 'false') throw new Error('Cannot create a new log for an archived class.');
@@ -140,10 +157,11 @@ function saveLog_(request) {
 
 function classMeetingsFromRow_(row) {
   const primary = {weekday: Number(row[3]), start: storedTime_(row[4]), end: storedTime_(row[5]), room: row[6] || ''};
+  Object.assign(primary,timetableDetails_({shift:row[10],periodNumber:row[11],type:row[13],grade:row[14],hours:row[15]},primary.start,primary.end));
   const extras = row[9] ? JSON.parse(row[9]) : [];
   if (!Array.isArray(extras)) throw new Error('Additional meetings JSON must be an array for ' + row[0] + '.');
   return [primary].concat(extras.map(function(item) {
-    return {weekday: Number(item.weekday), start: storedTime_(item.start), end: storedTime_(item.end), room: item.room || ''};
+    return Object.assign({weekday:Number(item.weekday),start:storedTime_(item.start),end:storedTime_(item.end),room:item.room || ''}, timetableDetails_(item,storedTime_(item.start),storedTime_(item.end)));
   }));
 }
 

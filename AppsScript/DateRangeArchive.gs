@@ -67,6 +67,7 @@ function archivePlan_(spreadsheet, options) {
   const students = source(DASHBOARD.students, [], true);
   const memberships = source(DASHBOARD.enrollments, [2, 3], true);
   const timetable = source(DASHBOARD.timetable, [], true);
+  const groupId = timetable.headers.indexOf('Class ID'), groupName = timetable.headers.indexOf('Class name'), active = timetable.headers.indexOf('Active');
   const logs = source(DASHBOARD.logs, [1], true);
   const checklists = source(DASHBOARD.checklists, [1], true);
   const marks = source(DASHBOARD.studentRecords, [1], false);
@@ -97,9 +98,9 @@ function archivePlan_(spreadsheet, options) {
     return removes('Students') && selected(selectedStudents, record.cells[0]);
   }).map(function(record) { return record.cells[0]; }));
   const chosenGroups = new Set(timetable.records.filter(function(record) {
-    return removes('Timetable') && String(record.cells[7]).toLowerCase() !== 'false' &&
-      selected(selectedGroups, record.cells[0]);
-  }).map(function(record) { return record.cells[0]; }));
+    return removes('Timetable') && String(record.cells[active]).toLowerCase() !== 'false' &&
+      selected(selectedGroups, record.cells[groupId]);
+  }).map(function(record) { return record.cells[groupId]; }));
 
   function dated(source, name) {
     return source.records.filter(function(record) {
@@ -194,8 +195,8 @@ function archivePlan_(spreadsheet, options) {
     })};
   if (prior.length) capture(historical, 'Students', sources[historical].records);
   capture(DASHBOARD.timetable, 'Timetable', timetable.records, function(row) {
-    if (!chosenGroups.has(row[0]) || String(row[7]).toLowerCase() === 'false') return '';
-    return retainedReferences.has(row[0]) ? 'Deactivate' : 'Remove';
+    if (!chosenGroups.has(row[groupId]) || String(row[active]).toLowerCase() === 'false') return '';
+    return retainedReferences.has(row[groupId]) ? 'Deactivate' : 'Remove';
   });
   capture('Official Timetable', 'Timetable', officialTimetable.records);
   const logAction = function() { return removes('Logs') ? 'Remove' : ''; };
@@ -236,8 +237,8 @@ function archivePlan_(spreadsheet, options) {
       return {id: r.cells[0], name: r.cells[1], group: r.cells[3]};
     }),
     groups: Array.from(new Map(timetable.records.filter(function(r) {
-      return r.cells[0] && String(r.cells[7]).toLowerCase() !== 'false';
-    }).map(function(r) { return [r.cells[0], {id: r.cells[0], name: r.cells[1]}]; })).values()),
+      return r.cells[groupId] && String(r.cells[active]).toLowerCase() !== 'false';
+    }).map(function(r) { return [r.cells[groupId], {id: r.cells[groupId], name: r.cells[groupName]}]; })).values()),
     unresolvedNames: unresolvedNames, problems: block};
   // Include inputs used to compute historical reports, even outside the selected dates.
   preview.digest = archiveHash_([options, Object.keys(sources).map(function(name) {
@@ -428,9 +429,10 @@ function archiveAtomicRemovals_(plan, archiveSheetId, created) {
     if (!changes.length) return;
     const sheetId = source.sheet.getSheetId();
     changes.filter(function(change) { return change[2] === 'Deactivate'; }).forEach(function(change) {
-      requests.push({updateCells: {start: {sheetId: sheetId, rowIndex: change[1] - 1, columnIndex: 7},
-        rows: [{values: [{userEnteredValue: {boolValue: false}}, {userEnteredValue: {stringValue: created}}]}],
-        fields: 'userEnteredValue'}});
+      [['Active',{boolValue:false}],['Updated at',{stringValue:created}]].forEach(function(entry) {
+        requests.push({updateCells:{start:{sheetId:sheetId,rowIndex:change[1]-1,columnIndex:source.headers.indexOf(entry[0])},
+          rows:[{values:[{userEnteredValue:entry[1]}]}],fields:'userEnteredValue'}});
+      });
     });
     const rows = changes.filter(function(change) { return change[2] === 'Remove'; })
       .map(function(change) { return change[1] - 1; }).sort(function(a, b) { return b - a; });

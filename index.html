@@ -7,7 +7,7 @@
   <meta name="description" content="A private teaching timetable and lesson log.">
   <title>Teaching Dashboard</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=&#x27;http://www.w3.org/2000/svg&#x27; viewBox=&#x27;0 0 64 64&#x27;%3E%3Crect width=&#x27;64&#x27; height=&#x27;64&#x27; rx=&#x27;16&#x27; fill=&#x27;%23315e44&#x27;/%3E%3Cpath d=&#x27;M16 18h32v30H16z&#x27; fill=&#x27;none&#x27; stroke=&#x27;white&#x27; stroke-width=&#x27;4&#x27;/%3E%3Cpath d=&#x27;M22 12v12m20-12v12M16 29h32M24 37h7&#x27; stroke=&#x27;white&#x27; stroke-width=&#x27;4&#x27; stroke-linecap=&#x27;round&#x27;/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=b09cbfed4761">
+  <link rel="stylesheet" href="./styles.css?v=f15cd0b27da9">
   <script src="./crash-log-messages.js?v=d32c1323ac93" defer></script>
   <script src="./crash-log.js?v=6bd59d855907" defer></script>
   <link rel="stylesheet" href="./lesson-studio.css?v=43ee533cb2d3">
@@ -16,12 +16,14 @@
   <script src="./mpr-lesson.js?v=58eef4776fc6" defer></script>
   <script src="./mpr-ui.js?v=fbd8d8784e63" defer></script>
   <script src="./lesson-studio.js?v=f2e5775eb2d5" defer></script>
-  <script src="./script.js?v=1f6e58bf9366" defer></script>
+  <script src="./timetable-model.js?v=bb76f2ffe826" defer></script>
+  <script src="./script.js?v=e7a9299fdf3b" defer></script>
   <link rel="stylesheet" href="./folio.css?v=cb52cfb26a45" id="folio-styles" disabled>
+  <script src="./timetable-import.js?v=c539433daad0" defer></script>
   <script src="./folio.js?v=656edd030e81" defer></script>
   <link rel="stylesheet" href="./archive.css?v=134dc5f80342">
   <script src="./archive.js?v=550e0ad11ee2" defer></script>
-  <meta name="dashboard-version" content="1f6e58bf9366">
+  <meta name="dashboard-version" content="e7a9299fdf3b">
 </head>
 <body>
   <section id="week-preview" class="week-preview" role="region" aria-labelledby="week-preview-title" hidden>
@@ -108,6 +110,7 @@
                 <p class="eyebrow" id="schedule-kicker">TODAY’S TIMETABLE</p>
                 <h2 id="schedule-title">Your classes</h2>
               </div>
+              <button type="button" class="button button-quiet" id="import-timetable">Upload timetable</button>
               <span class="count-chip" id="class-count">0 classes</span>
             </div>
             <p class="school-day-note">45 min lessons · 5 min breaks</p>
@@ -294,6 +297,21 @@
       <footer class="mpr-toolbar"><button type="button" id="mpr-editor-remove" class="button button-danger" hidden>Remove activity</button><button type="button" class="button button-quiet" id="mpr-editor-cancel">Close</button><button type="submit" class="button button-primary" id="mpr-editor-save">Save changes</button></footer>
     </form>
   </dialog>
+  <dialog id="timetable-import-dialog" aria-labelledby="import-title">
+    <header class="dialog-heading"><h2 id="import-title">Import timetable</h2><button type="button" class="button button-quiet" id="import-cancel">Cancel</button></header>
+    <div id="import-inputs">
+      <p>Choose a timetable or paste its rows. DeepSeek reads the schedule text. You can review each class before saving.</p>
+      <label for="import-file">Timetable file</label><input type="file" id="import-file" accept=".pdf,.png,.jpg,.jpeg,.csv,.txt,.json">
+      <label for="import-text">Paste schedule text</label><textarea id="import-text" rows="5" placeholder="Monday · Period 1 · 08:00–08:45 · 9B"></textarea>
+      <button type="button" class="button button-primary" id="import-read">Read Pasted Schedule</button>
+    </div>
+    <p id="import-status" role="status" aria-live="polite"></p>
+    <section id="import-review" hidden>
+      <h3>Review Imported Timetable</h3><div id="import-counts"></div><ul id="import-rows"></ul>
+      <p>Saving replaces the active weekly timetable with the classes listed here.</p>
+      <button type="button" class="button button-primary" id="import-save">Approve &amp; Save</button>
+    </section>
+  </dialog>
   <dialog id="class-dialog" aria-labelledby="class-dialog-title">
     <form id="class-form" class="class-form">
       <div class="dialog-heading">
@@ -328,6 +346,10 @@
           <option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="7">Sunday</option>
         </select></div>
         <div><label for="class-room">Room (optional)</label><input id="class-room" maxlength="120" placeholder="e.g. 201"></div>
+      </div>
+      <div class="form-row">
+        <div><label for="class-shift">Shift</label><select id="class-shift"><option>Morning</option><option>Afternoon</option></select></div>
+        <div><label for="class-period">Period</label><input type="number" id="class-period" min="1" max="24" required></div>
       </div>
       <div class="form-row">
         <div><label for="class-start">Starts</label><input id="class-start" type="time" required></div>

@@ -31,7 +31,7 @@ const DASHBOARD = Object.freeze({
   enrollments: 'ClassStudents',
   checklists: 'AttendanceChecklists',
   studentRecords: 'StudentMeetingRecords',
-  timetableHeaders: ['Class ID', 'Class name', 'Subject', 'Weekday', 'Start time', 'End time', 'Room', 'Active', 'Updated at', 'Additional meetings JSON'],
+  timetableHeaders: ['Class ID', 'Class name', 'Subject', 'Weekday', 'Start time', 'End time', 'Room', 'Active', 'Updated at', 'Additional meetings JSON', 'Shift', 'Period', 'Time range', 'Type', 'Grade', 'Hours'],
   logHeaders: ['Class ID', 'Lesson date', 'Class name', 'Subject', 'Start time', 'End time', 'Room', 'Notes', 'Rating', 'Updated at', 'Lesson type', 'Lesson status', 'Unit', 'Lesson title', 'Notes for next class'],
   studentHeaders: ['Student ID', 'Name', 'Updated at', 'Official Group ID'],
   archivedStudentHeaders: ['Student ID', 'Full name', 'Previous groups JSON', 'Student IDs JSON', 'Removed on', 'Official Group ID', 'Recover'],
@@ -57,7 +57,6 @@ function setupDashboard() {
   ensureTab_(spreadsheet, MPR_SHEET, MPR_HEADERS);
   repairLegacyClassStudentFormulas_(spreadsheet.getSheetByName(DASHBOARD.enrollments));
   fillMissingStudentIds_(spreadsheet);
-  normalizeTimetableTimes_(spreadsheet.getSheetByName(DASHBOARD.timetable));
   sortTimetable_(spreadsheet.getSheetByName(DASHBOARD.timetable));
   SpreadsheetApp.flush();
   refreshWeeklyView_(spreadsheet);
@@ -95,6 +94,9 @@ function doPost(e) {
       case 'login': data = login_(request); break;
       case 'logout': data = logout_(request); break;
       case 'load': requireSession_(request); data = loadDashboard_(request.includeMpr === true); break;
+      case 'extractTimetable': requireSession_(request); data = extractTimetable_(request); break;
+      case 'timetableRevision': requireSession_(request); data = {revision:timetableRevision_(spreadsheet_().getSheetByName(DASHBOARD.timetable))}; break;
+      case 'replaceTimetable': requireSession_(request); data = replaceTimetable_(request); break;
       case 'archivePreview': requireSession_(request); data = archivePreview_(request); break;
       case 'archiveCommit': requireSession_(request); data = archiveCommit_(request); break;
       case 'archiveBrowse': requireSession_(request); data = archiveBrowser_(request); break;

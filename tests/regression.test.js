@@ -92,6 +92,7 @@ function testSheetStudentIdCheck() {
     LockService: {getScriptLock: () => ({waitLock() { locked = true; }, releaseLock() { locked = false; }})},
     rows_: source => source.rows.slice(1)
   });
+  context.timetableRows_ = context.rows_;
   vm.runInContext(backend('Students.gs'), context);
   const result = context.checkStudentSheetIds();
   assert.deepEqual([result.matched, result.studentsOnly, result.classStudentsOnly], [1, 2, 2]);
@@ -231,9 +232,10 @@ function testChecklistConflict() {
     spreadsheet_: () => ({getSheetByName: () => sheet}),
     date_: value => value,
     jsonText_: value => value,
-    findRow_: () => 2,
+    classMeetingsFromRow_: () => [], findRow_: () => 2,
     findDateRows_: () => [2]
   });
+  context.timetableRows_ = sheet => sheet.getRange(2,1).getDisplayValues();
   vm.runInContext(backend('Attendance.gs'), context);
   assert.throws(() => context.saveChecklist_({checklist: {
     classId: 'class1', date: '2026-09-24', revision: 'old-revision',
@@ -254,6 +256,8 @@ function testReadDoesNotWrite() {
     sortTimetable_: () => { throw new Error('Maintenance on read'); },
     refreshWeeklyView_: () => { throw new Error('Maintenance on read'); }
   });
+  context.timetableRows_ = context.rows_;
+  context.timetableClass_ = row => row;
   vm.runInContext(backend('DashboardData.gs'), context);
   assert.equal(context.loadDashboard_().classes.length, 0);
 }
@@ -282,6 +286,7 @@ function testStudentIds() {
     findRow_: (sheet, match) => { const index = sheet.rows.findIndex(match); return index < 0 ? 0 : index + 2; },
     text_: value => String(value).trim(), timestamp_: () => 'now'
   });
+  context.timetableRows_ = context.rows_;
   vm.runInContext(backend('Students.gs'), context);
   context.setEnrollmentRow_ = (sheet, classId, studentId) => ({classId, studentId, active: true});
   const first = context.saveStudent_({student: {name: 'First', classId: '8 E'}}).student;
@@ -298,13 +303,16 @@ function testMultipleWeeklyMeetings() {
   const rows = [['Class ID', 'Class name', 'Subject', 'Weekday', 'Start time', 'End time', 'Room', 'Active', 'Updated at', 'Additional meetings JSON'],
     ['other', 'Other class', 'Math', 2, '09:00', '10:00', '', true, 'earlier', '[]']];
   const sheet = {
+    getLastRow: () => rows.length, getLastColumn: () => rows[0].length, getMaxColumns: () => 26,
     appendRow(row) { rows.push(row); },
     getRange(row, column, height = 1, width = 1) { return {
       getDisplayValues: () => Array.from({length: height}, (_, offset) =>
-        rows[row - 1 + offset].slice(column - 1, column - 1 + width)),
+        (rows[row - 1 + offset] || []).slice(column - 1, column - 1 + width)),
       setValues: values => values.forEach((cells, offset) => cells.forEach((value, index) => {
-        rows[row - 1 + offset][column - 1 + index] = value;
+        (rows[row - 1 + offset] ||= [])[column - 1 + index] = value;
       })),
+      getFormulas: () => Array.from({length:height},() => Array(width).fill("")),
+      getValues: () => rows.slice(row-1,row-1+height).map(r => r.slice(column-1,column-1+width)),
       getValue: () => rows[row - 1][column - 1]
     }; }
   };
@@ -323,6 +331,11 @@ function testMultipleWeeklyMeetings() {
     timeMinutes_: value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3)),
     timestamp_: () => 'now', sortTimetable_: () => {}, refreshWeeklyView_: () => {}
   });
+  vm.runInContext(backend('Sheets.gs'),context);
+  vm.runInContext(backend('Validation.gs'),context);
+  context.DASHBOARD.timetableHeaders = rows[0].concat(['Shift','Period','Time range','Type','Grade','Hours']);
+  context.spreadsheet_ = () => spreadsheet;
+  context.timestamp_ = () => 'now';
   vm.runInContext(backend('ClassesAndLogs.gs'), context);
   const request = {class: {name: 'Multi-day class', subject: 'Science', weekday: 1,
     start: '08:00', end: '08:45', room: '101',
@@ -391,6 +404,7 @@ function testArchiveStudent() {
     ensureTab_: () => {}, today_: () => '2026-09-30',
     loadDashboard_: () => ({students: sheets.Students.rows.slice(1), archivedStudents: sheets.ArchivedStudents.rows.slice(1)})
   });
+  context.timetableRows_ = context.rows_;
   vm.runInContext(backend('Students.gs'), context);
   context.ensureArchivedStudents_ = () => sheets.ArchivedStudents;
   context.today_ = () => '2026-09-30';
@@ -513,6 +527,7 @@ function testStudentIdMigration() {
     parseChecklistJson_: value => JSON.parse(value),
     today_: () => '2026-09-29', timestamp_: () => '2026-09-29 10:00:00'
   });
+  context.timetableRows_ = context.rows_;
   vm.runInContext(backend('Students.gs'), context);
   vm.runInContext(backend('StudentIdMigration.gs'), context);
   context.today_ = () => '2026-09-29';
@@ -554,6 +569,7 @@ function testGuestChecklistSave() {
     enrolledOn_: (row, date) => row[2] <= date && (!row[3] || date < row[3]),
     timestamp_: () => 'now'
   });
+  context.timetableRows_ = sheet => sheet.getRange(2,1).getDisplayValues();
   vm.runInContext(backend('Attendance.gs'), context);
   const saved = context.saveChecklist_({checklist: {classId: '8E', date: '2026-09-24', records: [
     {studentId: 'home', attendance: 'present', participation: 0, note: ''},
@@ -591,6 +607,7 @@ function testArchivedStudentChecklistCorrection() {
     classMeetingsFromRow_: row => [{weekday: 4, start: row[4], end: row[5], room: row[6]}],
     enrolledOn_: () => false, timestamp_: () => 'now'
   });
+  context.timetableRows_ = sheet => sheet.getRange(2,1).getDisplayValues();
   vm.runInContext(backend('Attendance.gs'), context);
   const saved = context.saveChecklist_({checklist: {classId: '8E', date: '2026-09-24', revision: 'old', records: [
     {studentId: 'archived', attendance: 'present', participation: 1, note: 'Corrected'}]}});
@@ -662,6 +679,7 @@ function testStudentSheetEdits() {
     rows_: source => source.rows.slice(1).map(row => row.slice()),
     timestamp_: () => 'now'
   });
+  context.timetableRows_ = context.rows_;
   vm.runInContext(backend('Students.gs'), context);
   vm.runInContext(backend('WeeklyView.gs'), context);
   context.today_ = () => '2026-09-29';

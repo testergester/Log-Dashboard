@@ -21,7 +21,7 @@ function migrateStudentIds() {
     const enrollments = rowsWithDates_(enrollmentSheet, [2, 3]);
     const legacy = rows_(legacySheet);
     const checklists = rowsWithDates_(checklistSheet, [1]);
-    const classIds = new Set(rows_(spreadsheet.getSheetByName(DASHBOARD.timetable)).map(function(row) { return row[0]; }));
+    const classIds = new Set(timetableRows_(spreadsheet.getSheetByName(DASHBOARD.timetable)).map(function(row) { return row[0]; }));
     if (studentSheet.getRange(1, 4).getDisplayValue() !== 'Official Group ID') {
       throw new Error('Run setupDashboard() to add the Official Group ID column first.');
     }

@@ -4,9 +4,7 @@ function loadDashboard_(includeMpr) {
   const lessonDetailHeaders = logSheet.getLastColumn() >= 15 ? logSheet.getRange(1, 13, 1, 3).getDisplayValues()[0] : [];
   // Setup and timetable writes maintain the sheets. Reads must not rewrite
   // them; opening the dashboard should only load records.
-  const classes = rows_(spreadsheet.getSheetByName(DASHBOARD.timetable)).map(function(row) {
-    return {id: row[0], name: row[1], subject: row[2], weekday: Number(row[3]), start: storedTime_(row[4]), end: storedTime_(row[5]), room: row[6], meetings: classMeetingsFromRow_(row), active: String(row[7]).toLowerCase() !== 'false', updatedAt: row[8]};
-  }).filter(function(item) { return item.id; });
+  const classes = timetableRows_(spreadsheet.getSheetByName(DASHBOARD.timetable)).filter(function(row) { return row[0]; }).map(timetableClass_);
   const logs = rowsWithDates_(spreadsheet.getSheetByName(DASHBOARD.logs), [1]).map(function(row) {
     return {classId: row[0], date: row[1], className: row[2], subject: row[3], start: storedTime_(row[4]), end: storedTime_(row[5]), room: row[6], notes: row[7], rating: Number(row[8]) || null, updatedAt: row[9], lessonType: row[10] || 'Lesson', lessonStatus: row[11] || 'Done', unit: row[12] || '', lessonTitle: row[13] || '', nextClassNotes: row[14] || ''};
   }).filter(function(item) { return item.classId && item.date; });

@@ -28,7 +28,7 @@ function fixture() {
   const spreadsheet = {getSheetByName: name => sheets[name]};
   let alert = '', locked = false;
   const context = vm.createContext({
-    DASHBOARD: {students: 'Students', enrollments: 'ClassStudents', timetable: 'Timetable',
+    DASHBOARD: {students: 'Students', enrollments: 'ClassStudents', timetable: 'Timetable', timetableHeaders:sheets.Timetable.data[0],
       archivedStudents: 'ArchivedStudents', archivedStudentHeaders: sheets.ArchivedStudents.data[0], enrollmentHeaders: Array(6)},
     SpreadsheetApp: {flush() {}, getUi: () => ({alert(text) { alert = text; }}),
       newDataValidation: () => ({requireCheckbox() { return this; }, build: () => 'checkbox'})},

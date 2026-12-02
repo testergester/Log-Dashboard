@@ -13,12 +13,21 @@ The backend is split across these `.gs` files. Put **all of them in the same Goo
 | `StudentIdMigration.gs` | One-time migration of existing student IDs and official groups |
 | `Attendance.gs` | Attendance checklists and JSON validation |
 | `WeeklyView.gs` | Generated weekly sheet and edit trigger |
+| `TimetableImport.gs` | DeepSeek extraction and approved timetable replacement |
 | `Sheets.gs` | Sheet setup and row helpers |
 | `Validation.gs` | Input, date, and time validation |
 | `SecurityAndResponses.gs` | Password hashing and web responses |
 | `CrashLogging.gs` | Safe request activity and backend error diagnostics |
 
 Apps Script shares top-level functions across script files in one project, so no imports or build step are needed. After updating the project, run `setupDashboard()` and deploy a new web app version.
+
+## Timetable import and shifts
+
+Set `DEEPSEEK_API_KEY` in **Project Settings → Script properties**. The importer sends extracted timetable text to DeepSeek when the teacher chooses a file or presses **Read Pasted Schedule**. JSON files already in slot format can go straight to review. PDF and image processing runs in the browser. OCR loads its recognition engine and English, Russian and Uzbek language files from the dashboard on first use.
+
+For an existing dashboard, install the updated script files and run **upgradeTimetableHeaders** to append missing headers in the Timetable tab. Deploy a new version of the existing web app. Google may ask the script owner to authorize external requests. The dashboard uses DeepSeek Flash in non-thinking JSON mode.
+
+**Approve & Save** replaces the active weekly schedule. Existing group IDs are matched by class name or ID. Superseded rows are marked inactive to preserve history and custom sheet columns. The Official Timetable tab is separate from the active weekly schedule.
 
 ## Date-range archive
 
