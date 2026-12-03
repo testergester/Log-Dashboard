@@ -236,6 +236,7 @@ function testChecklistConflict() {
     findDateRows_: () => [2]
   });
   context.timetableRows_ = sheet => sheet.getRange(2,1).getDisplayValues();
+  Object.assign(context, {studentIdLinks_: () => new Map(), currentStudentId_: (_, id) => id});
   vm.runInContext(backend('Attendance.gs'), context);
   assert.throws(() => context.saveChecklist_({checklist: {
     classId: 'class1', date: '2026-09-24', revision: 'old-revision',
@@ -258,6 +259,7 @@ function testReadDoesNotWrite() {
   });
   context.timetableRows_ = context.rows_;
   context.timetableClass_ = row => row;
+  Object.assign(context, {studentIdLinks_: () => new Map(), currentStudentId_: (_, id) => id});
   vm.runInContext(backend('DashboardData.gs'), context);
   assert.equal(context.loadDashboard_().classes.length, 0);
 }
@@ -570,6 +572,7 @@ function testGuestChecklistSave() {
     timestamp_: () => 'now'
   });
   context.timetableRows_ = sheet => sheet.getRange(2,1).getDisplayValues();
+  Object.assign(context, {studentIdLinks_: () => new Map(), currentStudentId_: (_, id) => id});
   vm.runInContext(backend('Attendance.gs'), context);
   const saved = context.saveChecklist_({checklist: {classId: '8E', date: '2026-09-24', records: [
     {studentId: 'home', attendance: 'present', participation: 0, note: ''},
@@ -608,6 +611,7 @@ function testArchivedStudentChecklistCorrection() {
     enrolledOn_: () => false, timestamp_: () => 'now'
   });
   context.timetableRows_ = sheet => sheet.getRange(2,1).getDisplayValues();
+  Object.assign(context, {studentIdLinks_: () => new Map(), currentStudentId_: (_, id) => id});
   vm.runInContext(backend('Attendance.gs'), context);
   const saved = context.saveChecklist_({checklist: {classId: '8E', date: '2026-09-24', revision: 'old', records: [
     {studentId: 'archived', attendance: 'present', participation: 1, note: 'Corrected'}]}});
@@ -681,6 +685,7 @@ function testStudentSheetEdits() {
   });
   context.timetableRows_ = context.rows_;
   vm.runInContext(backend('Students.gs'), context);
+  Object.assign(context, {studentIdLinks_: () => new Map()});
   vm.runInContext(backend('WeeklyView.gs'), context);
   context.today_ = () => '2026-09-29';
   const edit = (row, lastRow, column) => context.onEdit({source: spreadsheet, range: {

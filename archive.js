@@ -1,12 +1,12 @@
 "use strict";
 
 globalThis.DashboardArchive = (() => {
-  const dialog = document.querySelector("#archive-dialog");
+  const page = document.querySelector("#archive-page");
   const content = document.querySelector("#archive-content");
   const message = document.querySelector("#archive-message");
   const categories = ["Students", "Timetable", "Logs", "MPR"];
   let catalog = [], busy = false, generation = 0, preview = null;
-  let target = null;
+  let target = null, previousTitle = document.title;
 
   function element(tag, text) {
     const node = document.createElement(tag);
@@ -54,12 +54,12 @@ globalThis.DashboardArchive = (() => {
     if (busy) return;
     busy = true;
     const current = ++generation;
-    dialog.setAttribute("aria-busy", "true");
-    const controls = [...dialog.querySelectorAll("button, input")].filter((node) => !node.disabled);
+    page.setAttribute("aria-busy", "true");
+    const controls = [...page.querySelectorAll("button, input")].filter((node) => !node.disabled);
     controls.forEach((node) => { node.disabled = true; });
     try {
       status("Working…");
-      await work(() => current === generation && dialog.open);
+      await work(() => current === generation && !page.hidden);
     } catch (error) {
       if (current !== generation) return;
       if (isSessionError(error)) handleError(error);
@@ -67,7 +67,7 @@ globalThis.DashboardArchive = (() => {
         ? "The Apps Script deployment needs the archive update." : error.message, true);
     } finally {
       if (current === generation) {
-        dialog.removeAttribute("aria-busy");
+        page.removeAttribute("aria-busy");
         busy = false;
       }
       controls.forEach((node) => { node.disabled = false; });
@@ -92,7 +92,7 @@ globalThis.DashboardArchive = (() => {
         card.append(element("p", meta.options.remove.length
           ? "Removal selected for " + meta.options.remove.join(", ") : "Snapshot only"));
         card.append(button("Browse archive", () => browse(meta.id, "Logs")));
-        if (meta.restorable) card.append(button("Restore records", () => DashboardRestore.openArchive(meta.id)));
+        if (meta.restorable) card.append(button("Restore records", () => openRestore(meta.id)));
       } else {
         card.append(element("p", "Copy pending verification."));
         card.append(button("Resume archive", () => commit(meta)));
@@ -366,12 +366,57 @@ globalThis.DashboardArchive = (() => {
     });
   }
 
-  async function open(id, query = "") {
-    if (!state.token) return;
-    if (!dialog.open) dialog.showModal();
-    target = id;
+  function showCatalog() {
+    globalThis.DashboardRestore?.closeArchive();
+    content.hidden = message.hidden = false;
+  }
+
+  function openRestore(id) {
+    content.hidden = message.hidden = true;
+    return DashboardRestore.openArchive(id);
+  }
+
+  async function showTarget(id, query) {
+    showCatalog();
     await list();
-    if (id && target === id && dialog.open && catalog.some((entry) => entry.id === id)) await browse(id, "Logs", 0, query);
+    if (id && target?.id === id && !page.hidden && catalog.some((entry) => entry.id === id)) await browse(id, "Logs", 0, query);
+  }
+
+  function syncRoute() {
+    const active = location.hash === "#archive" && Boolean(state.token);
+    if (active === !page.hidden) return;
+    page.hidden = !active;
+    $("#dashboard-main").hidden = $("#dashboard-topbar").hidden = active;
+    if (active) {
+      previousTitle = document.title;
+      document.title = "Archive · Teaching Dashboard";
+      $("#archive-title").focus();
+      window.scrollTo(0, 0);
+      return showTarget(target?.id, target?.query);
+    }
+    document.title = previousTitle;
+    generation++;
+    busy = false;
+    page.removeAttribute("aria-busy");
+    showCatalog();
+    if (state.token) $("#archive-open").focus();
+  }
+
+  function open(id, query = "") {
+    if (!state.token) return;
+    target = {id, query};
+    if (location.hash !== "#archive") history.pushState({fromDashboard: true}, "", "#archive");
+    if (!page.hidden) return showTarget(id, query);
+    return syncRoute();
+  }
+
+  function back(event) {
+    event.preventDefault();
+    if (history.state?.fromDashboard) history.back();
+    else {
+      history.replaceState(null, "", location.pathname + location.search);
+      syncRoute();
+    }
   }
 
   function reset() {
@@ -380,14 +425,16 @@ globalThis.DashboardArchive = (() => {
     target = preview = null;
     catalog = [];
     content.replaceChildren();
-    dialog.removeAttribute("aria-busy");
-    if (dialog.open) dialog.close();
+    page.removeAttribute("aria-busy");
+    showCatalog();
   }
 
   $("#archive-open").addEventListener("click", () => open());
-  $("#archive-close").addEventListener("click", () => dialog.close());
-  $("#archive-new").addEventListener("click", () => { status(); drawForm(preview); });
-  $("#archive-browse").addEventListener("click", list);
-  dialog.addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });
-  return {open, reset};
+  $("#archive-close").addEventListener("click", back);
+  $("#archive-new").addEventListener("click", () => { showCatalog(); status(); drawForm(preview); });
+  $("#archive-browse").addEventListener("click", () => { showCatalog(); list(); });
+  window.addEventListener("hashchange", syncRoute);
+  window.addEventListener("popstate", syncRoute);
+  syncRoute();
+  return {open, reset, syncRoute};
 })();

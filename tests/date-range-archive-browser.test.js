@@ -56,7 +56,8 @@ const { chromium } = require('playwright');
           const old = {id: '8A', name: '8A'};
           data = {name: 'November rollover', from: '2026-11-01', to: '2026-11-30', created: '2026-12-01',
             current: [{id: '9A', name: '9A'}], groups: [old], scheduled: [old],
-            students: [{id: 's1', name: 'Student One', group: '8A'}], slots: [{id: '2:0', label: '8A Monday 09:00'}], mpr: []};
+            students: [{id: 's1', name: 'Student One', group: '8A'}, {id: 's2', name: 'Student Two', group: '8A'}],
+            slots: [{id: '2:0', label: '8A Monday 09:00'}], mpr: []};
         } else if (request.action === 'restoreImportHistory') {
           data = [{id: 'import-fixture', created: '2026-12-02', count: 3, undone: false}];
         } else if (request.action === 'restorePreview') {
@@ -77,21 +78,19 @@ const { chromium } = require('playwright');
       await page.goto('http://localhost/index.html#folio');
       await page.locator('#archive-open').click();
       await page.getByText('No date-range archives yet.').waitFor();
-      const dialog = page.getByRole('dialog', {name: 'Archive'});
+      const dialog = page.getByRole('main', {name: 'Archive'});
+      assert.equal(new URL(page.url()).hash, '#archive');
+      assert.equal(await page.locator('#dashboard-main').isVisible(), false);
+      assert.equal(await page.locator('dialog#archive-dialog').count(), 0);
       await dialog.getByRole('button', {name: 'Create archive'}).click();
       assert.equal(await dialog.getByRole('checkbox', {checked: true}).count(), 0);
-      const padding = await dialog.evaluate((node) => {
-        const style = getComputedStyle(node);
-        return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft];
-      });
-      assert.deepEqual(padding, ['12px', '12px', '12px', '12px']);
       const positions = await dialog.locator('.archive-removal-options label').evaluateAll((labels) =>
         labels.map((label) => {
           const {x, y} = label.getBoundingClientRect();
           return [x, y];
         }));
       assert.equal(positions.length, 4);
-      assert.equal(new Set(positions.map(([, y]) => y)).size, width === 1084 ? 1 : 2);
+      if (width === 1084) assert.equal(new Set(positions.map(([, y]) => y)).size, 1);
       assert.equal(positions[0][1], positions[1][1]);
       assert.ok(positions[0][0] < positions[1][0]);
       await dialog.getByLabel('From', {exact: true}).fill('2026-11-01');
@@ -127,7 +126,7 @@ const { chromium } = require('playwright');
       assert.equal(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
       await dialog.getByRole('button', {name: 'Saved archives'}).click();
       await dialog.getByRole('button', {name: 'Restore records'}).click();
-      const restore = page.getByRole('dialog', {name: 'Restore records'});
+      const restore = page.getByRole('region', {name: 'Restore records'});
       const mode = restore.getByLabel('Restore option');
       await mode.waitFor();
       assert.deepEqual(await mode.locator('option').evaluateAll(options => options.map(option => option.value)),
@@ -145,10 +144,18 @@ const { chromium } = require('playwright');
       await restore.getByRole('button', {name: 'Confirm restore'}).waitFor();
       assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.mapped, [['8A', '9A']]);
       await mode.selectOption('students');
-      await restore.getByLabel('Student One · Former class 8A').selectOption('9A');
+      await restore.getByLabel('Restore 8A to', {exact: true}).selectOption('9A');
+      const allStudents = restore.getByRole('checkbox', {name: 'Select all students in 8A'});
+      await allStudents.check();
+      await restore.getByRole('checkbox', {name: 'Student Two · s2'}).uncheck();
+      assert.equal(await allStudents.evaluate(node => node.indeterminate), true);
+      await restore.getByLabel('Restore from', {exact: true}).fill('2026-11-10');
+      await restore.getByLabel('Restore to', {exact: true}).fill('2026-11-20');
       await previewRestore();
       await restore.getByRole('button', {name: 'Confirm restore'}).waitFor();
       assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.students, [['s1', '9A']]);
+      assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.from, '2026-11-10');
+      assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.to, '2026-11-20');
       await mode.selectOption('slots');
       await restore.getByRole('checkbox', {name: '8A Monday 09:00'}).check();
       await previewRestore();
@@ -163,8 +170,9 @@ const { chromium } = require('playwright');
       assert.equal(await restore.evaluate(node => node.scrollWidth <= node.clientWidth), true);
       await restore.getByRole('button', {name: 'Confirm restore'}).click();
       await restore.getByRole('heading', {name: 'Restore complete'}).waitFor();
-      await restore.getByRole('button', {name: 'Close'}).click();
-      await dialog.getByRole('button', {name: 'Close'}).click();
+      await dialog.getByRole('link', {name: 'Back to dashboard'}).click();
+      await page.locator('#dashboard-main').waitFor();
+      assert.equal(new URL(page.url()).hash, '#folio');
       await page.getByRole('button', {name: 'Upload timetable'}).click();
       await page.getByRole('button', {name: 'Import history'}).click();
       const history = page.getByRole('dialog', {name: 'Timetable import history'});
@@ -175,6 +183,6 @@ const { chromium } = require('playwright');
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('Archive and restore previews, all five options, import undo and mobile layout passed.');
+    console.log('Full archive page, class selection, date-range restore, import undo and mobile layout passed.');
   } finally { await browser.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

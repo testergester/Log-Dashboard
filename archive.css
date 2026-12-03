@@ -1,15 +1,30 @@
-#archive-dialog {
-  width: min(54rem, calc(100% - 1.5rem));
-  max-height: calc(100dvh - 1.5rem);
-  padding: 12px;
-  overflow: auto;
+#archive-page {
+  max-width: 78rem;
+  min-height: 100dvh;
+  margin-inline: auto;
+  padding: clamp(1rem, 4vw, 3rem) clamp(1rem, 5vw, 4rem) 4rem;
 }
 
-#archive-dialog h3, #archive-dialog h4 {
+#archive-page h2, #archive-page h3, #archive-page h4 {
   margin-block: 1rem .4rem;
 }
 
-#archive-dialog p { margin-block: .45rem .8rem; }
+#archive-page p { margin-block: .45rem .8rem; }
+
+.archive-page-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem 1.5rem;
+  padding-bottom: .7rem;
+  border-bottom: 1px solid #d2dbd0;
+}
+
+.archive-page-heading h1 { margin: .7rem 0 0; }
+.archive-page-heading nav { margin: 0; }
+#archive-close { padding-left: 0; }
+#archive-message:empty, #archive-restore-message:empty { display: none; }
 
 .archive-actions {
   display: flex;
@@ -22,12 +37,12 @@
 .archive-actions label { flex: 1 1 10rem; }
 .archive-actions input { width: 100%; }
 
-#archive-dialog button[aria-pressed="true"] {
+#archive-page button[aria-pressed="true"] {
   border-color: currentColor;
   font-weight: 700;
 }
 
-#archive-dialog fieldset {
+#archive-page fieldset {
   margin-block: .9rem;
   padding: .65rem;
   border: 1px solid #bdc7bc;
@@ -112,3 +127,21 @@
 .restore-conflicts { color: var(--danger, #992524); }
 .restore-dialog details { margin-block: 8px; }
 .restore-dialog .archive-card { margin-block: 12px; }
+
+.restore-date-fields, .restore-class-controls, .restore-student-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .8rem 1.2rem;
+  align-items: center;
+}
+
+.restore-date-fields { max-width: 40rem; }
+.restore-date-fields input { width: 100%; min-width: 0; }
+.restore-class-list { display: grid; }
+.restore-student-row { border-top: 1px solid #d2dbd0; padding: .6rem 0; }
+.restore-class-controls .field-hint { grid-column: 1 / -1; }
+#archive-restore details { margin-block: .65rem; }
+
+@media (max-width: 590px) {
+  .restore-class-controls, .restore-student-row { grid-template-columns: 1fr; gap: .4rem; }
+}

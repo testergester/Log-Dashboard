@@ -10,6 +10,7 @@ function restoreHistoricalPlan_(state, archived, options, active, reopened) {
   const lookups = {};
   const bundles = new Map();
   const indexed = new Set();
+  const within = function(date) { return date >= state.range.from && date <= state.range.to; };
   const eligible = function(id) {
     return options.mode !== 'current' || active.has(id) || active.has(matches.get(id));
   };
@@ -57,6 +58,7 @@ function restoreHistoricalPlan_(state, archived, options, active, reopened) {
   bundles.forEach(function(items, key) {
     const [id, date] = JSON.parse(key);
     const bundle = 'meeting:' + key, label = id + ' · ' + date;
+    if (!within(date)) return;
     if (reopened?.meetings.has(key)) {
       state.notice('Already restored', DASHBOARD.logs, label);
       return;
@@ -83,6 +85,12 @@ function restoreHistoricalPlan_(state, archived, options, active, reopened) {
     if (reopened?.mpr.has(key)) return;
     if (excluded.has(bundle) || (selectedMpr && !selectedMpr.has(key))) return;
     const parts = key.split('|');
+    if (['lesson', 'activity'].includes(parts[0])) {
+      const date = parts[0] === 'lesson' ? parts[2] : JSON.parse(row.display[2]).date;
+      if (!within(date)) return;
+    }
+    if (state.range.narrowed && ['month', 'answer'].includes(parts[0]) &&
+        (!within(parts[1] + '-01') || !within(archiveMonthEnd_(parts[1])))) return;
     if (parts[0] === 'lesson' && (!eligible(parts[1]) || excluded.has('meeting:' + JSON.stringify(parts.slice(1, 3))))) return;
     if (options.mode === 'current' && ['month', 'answer'].includes(parts[0]) && !selectedMpr) return;
     const previous = state.conflicts.length;
@@ -104,36 +112,33 @@ function restoreRosterPlan_(state, archived, options, groups) {
   const requested = new Map();
   const activeMemberships = roster.filter(function(row) { return restoreEnrollmentActive_(row.display, state.date); });
 
-  if (options.mode === 'students') {
-    options.students.forEach(function(item) {
-      const row = archivedStudents.get(item[0]);
-      if (row?.action !== 'Remove') state.conflict('student:' + item[0], 'This student was outside the archive’s roster removal.');
-      else requested.set(item[0], item[1] || row.display[3]);
-    });
-  } else {
-    options.rosters.forEach(function(item) {
-      const [group, policy] = item;
-      if (!groups.has(group) || !['keep', 'replace'].includes(policy)) {
-        state.conflict('roster:' + group, 'Choose an active archived class and a roster policy for ' + group + '.');
-        return;
-      }
-      const oldMembers = new Set(archived[enrollmentName].rows.filter(function(row) {
-        return row.display[0] === group && restoreEnrollmentActive_(row.display, state.archiveDate) &&
-          archivedStudents.get(row.display[1])?.display[3] === group;
-      }).map(function(row) { return row.display[1]; }));
-      oldMembers.forEach(function(id) { requested.set(id, group); });
-      if (policy === 'replace') {
-        activeMemberships.filter(function(row) { return row.display[0] === group && !oldMembers.has(row.display[1]); }).forEach(function(row) {
-          state.patch(enrollmentName, row.row, {'Left on': state.date, 'Active': false, 'Updated at': state.timestamp});
-          state.notice('End membership', enrollmentName, row.display[1] + ' · ' + group);
-        });
-      }
-    });
-  }
+  const links = studentIdLinksFromRows_(state.tables[DASHBOARD.studentIdLinks].rows.map(function(row) { return row.display; }));
+  options.rosters.forEach(function(item) {
+    const [group, policy] = item;
+    if (!groups.has(group) || !['keep', 'replace'].includes(policy)) {
+      state.conflict('roster:' + group, 'Choose an active archived class and a roster policy for ' + group + '.');
+      return;
+    }
+    const oldMembers = new Set(archived[enrollmentName].rows.filter(function(row) {
+      return row.display[0] === group && restoreEnrollmentActive_(row.display, state.archiveDate) &&
+        archivedStudents.get(row.display[1])?.display[3] === group;
+    }).map(function(row) { return row.display[1]; }));
+    oldMembers.forEach(function(id) { requested.set(id, group); });
+    if (policy === 'replace') {
+      activeMemberships.filter(function(row) { return row.display[0] === group && !oldMembers.has(row.display[1]); }).forEach(function(row) {
+        state.patch(enrollmentName, row.row, {'Left on': state.date, 'Active': false, 'Updated at': state.timestamp});
+        state.notice('End membership', enrollmentName, row.display[1] + ' · ' + group);
+      });
+    }
+  });
 
   requested.forEach(function(group, id) {
     const original = archivedStudents.get(id);
     const label = original?.display[1] || id;
+    if (currentStudentId_(links, id) !== id) {
+      state.conflict('student:' + id, label + ' was transferred after this archive. Choose their current destination in the student restore option.');
+      return;
+    }
     const memberships = activeMemberships.filter(function(row) { return row.display[1] === id; });
     const existing = accounts.rows.filter(function(row) { return row.display[0] === id; });
     if (!original || !groups.has(group)) {
@@ -145,9 +150,8 @@ function restoreRosterPlan_(state, archived, options, groups) {
       return;
     }
     if (existing[0] && (existing[0].display[3] !== group || memberships.some(function(row) { return row.display[0] !== group; }))) {
-      if (options.mode === 'rollback') state.conflict('student:' + id, label + ' currently belongs to ' + existing[0].display[3] +
+      state.conflict('student:' + id, label + ' currently belongs to ' + existing[0].display[3] +
         '. Review the assignment or deselect this class roster.');
-      else state.notice('Keep current assignment', studentName, label + ' · ' + existing[0].display[3]);
       return;
     }
     if (!existing[0]) {
@@ -172,4 +176,123 @@ function restoreRosterPlan_(state, archived, options, groups) {
     state.append(enrollmentName, cells);
     state.notice('Start membership', enrollmentName, label + ' · ' + groups.get(group));
   });
+}
+
+function transferredStudentId_(id, classId, className) {
+  const standard = /^ST-/i.test(id);
+  const last = id.lastIndexOf('-');
+  const suffix = last < 0 ? id : id.slice(last + 1);
+  const opaque = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?:-\d+)?$/i.test(classId);
+  const prefixSource = opaque ? className : classId;
+  const prefix = String(prefixSource || '').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '');
+  if (!prefix || !/^[a-z0-9_.]+$/i.test(suffix)) return '';
+  if (standard) return id.slice(0, 3) + prefix.toUpperCase() + '-' + suffix;
+  const oldPrefix = last < 0 ? id : id.slice(0, last);
+  const replacement = oldPrefix === oldPrefix.toLowerCase() ? prefix.toLowerCase() : prefix;
+  return replacement + '-' + suffix;
+}
+
+function restoreStudentTransfers_(state, archived, selections, groups, archivedIdentities) {
+  if (!selections.length) return;
+  const students = DASHBOARD.students, memberships = DASHBOARD.enrollments, linkName = DASHBOARD.studentIdLinks;
+  const current = state.tables[students];
+  const roster = state.tables[memberships].rows;
+  const linkTable = state.tables[linkName];
+  if (JSON.stringify(linkTable.headers) !== JSON.stringify(DASHBOARD.studentIdLinkHeaders)) {
+    throw new Error('Review the headers in Student ID Links before restoring students.');
+  }
+  const links = studentIdLinksFromRows_(linkTable.rows.map(function(row) { return row.display; }));
+  const original = archived[students];
+  const archivedById = rowsByStudentId_(original.rows);
+  const activeById = rowsByStudentId_(current.rows);
+  const blocked = new Set();
+  (state.tables[DASHBOARD.archivedStudents]?.rows || []).forEach(function(row) {
+    if (row.display[0]) blocked.add(row.display[0]);
+    JSON.parse(row.display[3] || '[]').forEach(function(id) { blocked.add(id); });
+  });
+  const used = new Set(Array.from(links.keys()).concat(Array.from(links.values()), roster.map(function(row) { return row.display[1]; }),
+    original.rows.map(function(row) { return row.display[0]; }), current.rows.map(function(row) { return row.display[0]; }),
+    archivedIdentities.map(function(student) { return student.id; }), Array.from(blocked)));
+  (state.tables[DASHBOARD.studentRecords]?.rows || []).forEach(function(row) { used.add(row.display[3]); });
+  state.tables[DASHBOARD.checklists].rows.forEach(function(row) {
+    if (!row.display[4]) return;
+    parseChecklistJson_(row.display[4], row.display[0], row.display[1], row.display[2]).records.forEach(function(record) {
+      used.add(record.studentId);
+    });
+  });
+
+  const claimed = new Set(), processed = new Set();
+  selections.forEach(function(selection) {
+    const [oldId, destination] = selection;
+    const captured = archivedById.get(oldId) || [];
+    const name = captured[0]?.display[1] || oldId;
+    const key = 'student:' + oldId;
+    if (captured.length !== 1 || !groups.has(destination)) {
+      state.conflict(key, captured.length !== 1 ? 'Review the archived ID for ' + name + '.' : 'Choose an active class for ' + name + '.');
+      return;
+    }
+    const canonical = currentStudentId_(links, oldId);
+    const activeRows = activeById.get(canonical) || [];
+    const active = activeRows[0];
+    const former = active?.display[3] || captured[0].display[3];
+    const target = destination === former ? canonical : transferredStudentId_(oldId, destination, groups.get(destination));
+    const currentMemberships = roster.filter(function(row) {
+      return currentStudentId_(links, row.display[1]) === canonical && restoreEnrollmentActive_(row.display, state.date);
+    });
+    if (!target || processed.has(canonical) || activeRows.length > 1 || currentMemberships.length > 1) {
+      state.conflict(key, name + ' has an unsupported student ID or duplicate student and membership selections.');
+      return;
+    }
+    processed.add(canonical);
+    if (blocked.has(canonical) || blocked.has(target) ||
+        target !== canonical && used.has(target) && currentStudentId_(links, target) !== canonical || claimed.has(target)) {
+      state.conflict(key, name + ' cannot use ' + target + ' because the ID is already assigned or separately archived.');
+      return;
+    }
+    if (!active && currentMemberships.length) {
+      state.conflict(key, name + ' has an active membership without a student record. Review the roster first.');
+      return;
+    }
+    claimed.add(target);
+    if (!active) {
+      const cells = restorePlaceCells_(original, current, captured[0], state.nextRow(students));
+      cells[current.headers.indexOf('Student ID')] = restoreCell_(target);
+      cells[current.headers.indexOf('Official Group ID')] = restoreCell_(destination);
+      cells[current.headers.indexOf('Updated at')] = restoreCell_(state.timestamp);
+      state.append(students, cells);
+      state.notice('Restore student', students, name + ' · ' + oldId + ' → ' + target + ' · ' + groups.get(destination));
+    } else if (former !== destination || canonical !== target) {
+      state.patch(students, active.row, {'Student ID': target, 'Official Group ID': destination, 'Updated at': state.timestamp});
+      state.notice('Transfer student', students, name + ' · ' + canonical + ' → ' + target + ' · ' + groups.get(destination));
+    }
+    if (canonical !== target) {
+      linkTable.rows.filter(function(row) { return currentStudentId_(links, row.display[0]) === canonical; }).forEach(function(row) {
+        if (row.display[1] !== target) state.patch(linkName, row.row, {'Current Student ID': target, 'Changed at': state.timestamp});
+      });
+      if (!links.has(canonical)) state.append(linkName, [canonical, target, state.timestamp].map(restoreCell_));
+    }
+    const membership = currentMemberships[0];
+    if (membership?.display[0] === destination && membership.display[1] === target) {
+      state.notice('Skip existing', memberships, name + ' · ' + groups.get(destination));
+      return;
+    }
+    if (membership) {
+      state.patch(memberships, membership.row, {'Left on': state.date, 'Active': false, 'Updated at': state.timestamp});
+      state.notice('End membership', memberships, name + ' · ' + membership.display[0]);
+    }
+    const values = {'Class ID': destination, 'Student ID': target, 'Joined on': state.date, 'Active': true, 'Updated at': state.timestamp};
+    state.append(memberships, state.tables[memberships].headers.map(function(header) { return restoreCell_(values[header]); }));
+    state.notice('Start membership', memberships, name + ' · ' + groups.get(destination));
+  });
+}
+
+function rowsByStudentId_(rows) {
+  const index = new Map();
+  rows.forEach(function(row) {
+    const id = row.display[0];
+    if (!id) return;
+    if (!index.has(id)) index.set(id, []);
+    index.get(id).push(row);
+  });
+  return index;
 }

@@ -2,11 +2,11 @@
 
 globalThis.DashboardRestore = (() => {
   const dialog = document.querySelector("#restore-dialog");
-  const content = document.querySelector("#restore-content");
-  const message = document.querySelector("#restore-message");
-  const title = document.querySelector("#restore-title");
+  const inline = document.querySelector("#archive-restore");
   const close = document.querySelector("#restore-close");
-  let busy = false;
+  const modal = {host: dialog, content: $("#restore-content"), message: $("#restore-message"), title: $("#restore-title")};
+  const page = {host: inline, content: $("#archive-restore-content"), message: $("#archive-restore-message"), title: $("#archive-restore-title")};
+  let surface = modal, generation = 0;
 
   function node(tag, text) {
     const item = document.createElement(tag);
@@ -53,6 +53,7 @@ globalThis.DashboardRestore = (() => {
   }
 
   function status(text = "", error = false) {
+    const {message} = surface;
     message.textContent = text;
     message.classList.toggle("dialog-error", error);
   }
@@ -60,35 +61,46 @@ globalThis.DashboardRestore = (() => {
   const call = (action, fields = {}) => request(action, {...fields, token: state.token});
 
   async function run(work) {
-    if (busy) return;
-    busy = true;
-    dialog.setAttribute("aria-busy", "true");
+    const ui = surface;
+    if (ui.busy) return;
+    ui.busy = true;
+    const request = generation;
+    const current = () => surface === ui && generation === request;
+    ui.host.setAttribute("aria-busy", "true");
     status("Working…");
-    const enabled = [...dialog.querySelectorAll("button, input, select")].filter((item) => !item.disabled);
+    const enabled = [...ui.host.querySelectorAll("button, input, select")].filter((item) => !item.disabled);
     enabled.forEach((item) => { item.disabled = true; });
-    try { await work(); }
+    try { await work(current); }
     catch (error) {
+      if (!current()) return;
       if (isSessionError(error)) handleError(error);
       else status(error.message === "Unknown action."
         ? "Restore needs the updated Apps Script deployment." : error.message, true);
     } finally {
-      busy = false;
-      dialog.removeAttribute("aria-busy");
+      ui.busy = false;
+      ui.host.removeAttribute("aria-busy");
       enabled.forEach((item) => { item.disabled = false; });
     }
   }
 
-  close.onclick = () => { if (!busy) dialog.close(); };
-  dialog.addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });
+  close.onclick = () => { if (!modal.busy) dialog.close(); };
+  dialog.addEventListener("cancel", (event) => { if (modal.busy) event.preventDefault(); });
 
-  function open(heading) {
+  function open(ui, heading) {
+    surface = ui;
+    generation++;
+    const {title, content} = ui;
     title.textContent = heading;
     content.replaceChildren();
     status();
-    if (!dialog.open) dialog.showModal();
+    if (ui === page) {
+      inline.hidden = false;
+      title.focus();
+    } else if (!dialog.open) dialog.showModal();
   }
 
   function showResult(receipt) {
+    const {content} = surface;
     content.replaceChildren(node("h3", "Restore complete"),
       node("p", receipt.changed + " Google Sheets rows updated."));
     status(receipt.warning || "");
@@ -129,14 +141,14 @@ globalThis.DashboardRestore = (() => {
     });
     if (!preview.canCommit && !preview.conflicts.length) host.append(node("p", "These selections have no records to restore."));
     if (preview.canCommit) {
-      host.append(button("Confirm restore", () => run(async () => {
+      host.append(button("Confirm restore", () => run(async (current) => {
         const {id, source, kind, options, timestamp, digest} = preview;
         const receipt = await call("restoreCommit", {id, source, kind, options, timestamp, digest});
-        showResult(receipt);
+        if (current()) showResult(receipt);
         try { await loadData(); }
         catch (error) {
           if (isSessionError(error)) handleError(error);
-          else status([receipt.warning, "The Sheet restore is complete. Reload the dashboard to update this view."].filter(Boolean).join(" "), true);
+          else if (current()) status([receipt.warning, "The Sheet restore is complete. Reload the dashboard to update this view."].filter(Boolean).join(" "), true);
         }
       }), true));
     }
@@ -150,7 +162,66 @@ globalThis.DashboardRestore = (() => {
     ["rollback", "Roll back the timetable and selected class rosters"],
   ];
 
+  function rosterChoices(data, destinations) {
+    const container = group("Archived classes and students");
+    const names = new Map(data.groups.map(({id, name}) => [id, name]));
+    const classes = new Map();
+    data.students.forEach(student => {
+      if (!classes.has(student.group)) classes.set(student.group, []);
+      classes.get(student.group).push(student);
+    });
+    const labels = new Map();
+    classes.forEach((_, id) => {
+      const name = names.get(id) || id || "No class";
+      labels.set(name, (labels.get(name) || 0) + 1);
+    });
+    const selections = [];
+    for (const [id, students] of classes) {
+      const labelName = names.get(id) || id || "No class";
+      const name = labels.get(labelName) > 1 ? labelName + " · " + id : labelName;
+      const block = group(name);
+      block.className = "restore-class";
+      const toolbar = node("div");
+      toolbar.className = "restore-class-controls";
+      const all = check("Select all students in " + name);
+      const classTarget = select([["", "Choose an active class"], ...destinations], id);
+      const count = node("span", "0 selected");
+      count.className = "field-hint";
+      count.setAttribute("aria-live", "polite");
+      toolbar.append(all.wrapper, label("Restore " + name + " to", classTarget), count);
+      const list = node("div");
+      list.className = "restore-class-list";
+      const entries = students.map((student) => {
+        const selected = check(student.name + " · " + student.id);
+        const target = select([["", "Use class destination"], ...destinations]);
+        const row = node("div");
+        row.className = "restore-student-row";
+        row.append(selected.wrapper, label("Destination for " + student.name, target));
+        list.append(row);
+        return {id: student.id, selected: selected.control, target};
+      });
+      function updateSelection() {
+        const total = entries.filter(entry => entry.selected.checked).length;
+        all.control.checked = total === entries.length;
+        all.control.indeterminate = total > 0 && total < entries.length;
+        count.textContent = total + " of " + entries.length + " selected";
+      }
+      all.control.addEventListener("change", () => {
+        entries.forEach(entry => { entry.selected.checked = all.control.checked; });
+        updateSelection();
+      });
+      list.addEventListener("change", updateSelection);
+      block.append(toolbar, list);
+      container.append(block);
+      selections.push(() => entries.filter(entry => entry.selected.checked)
+        .map(entry => [entry.id, entry.target.value || classTarget.value]));
+    }
+    if (!selections.length) container.append(node("p", "This archive has no students."));
+    return {container, read: () => selections.flatMap(selection => selection())};
+  }
+
   function archiveForm(source, data) {
+    const {content} = page;
     const mode = select(modes, "history");
     const settings = node("div");
     const preview = node("section");
@@ -170,8 +241,25 @@ globalThis.DashboardRestore = (() => {
       preview.replaceChildren();
       excluded.clear();
       const selectedMode = mode.value;
-      const history = check("Also restore historical records from this archive");
-      const options = {mapped: [], students: [], slots: [], rosters: []};
+      const history = check("Also restore historical records from this archive", selectedMode === "students");
+      const extraHistory = ["students", "slots", "rollback"].includes(selectedMode);
+      const options = {mapped: [], slots: [], rosters: []};
+      const dates = group("Historical records date range");
+      dates.className = "restore-date-range";
+      const from = node("input"), to = node("input");
+      for (const input of [from, to]) {
+        input.type = "date";
+        input.min = data.from;
+        input.max = data.to;
+        input.required = true;
+      }
+      from.value = data.from;
+      to.value = data.to;
+      const range = node("div");
+      range.className = "restore-date-fields";
+      range.append(label("Restore from", from), label("Restore to", to));
+      dates.append(range, node("p", "Both dates are included. Timetable and roster selections use the archive’s capture date."));
+      let readStudents = () => [];
       let mprChoices = [];
 
       if (selectedMode === "current") {
@@ -185,14 +273,9 @@ globalThis.DashboardRestore = (() => {
       }
 
       if (selectedMode === "students") {
-        const choices = group("Students to restore");
-        data.students.forEach(({id, name, group: old}) => {
-          const input = select([["", "Leave archived"], ...destinationOptions]);
-          choices.append(label(name + " · Former class " + old, input));
-          options.students.push([id, input]);
-        });
-        if (!options.students.length) choices.append(node("p", "This archive removed no students."));
-        settings.append(choices);
+        const choices = rosterChoices(data, destinationOptions);
+        settings.append(choices.container);
+        readStudents = choices.read;
       }
 
       if (selectedMode === "slots") {
@@ -203,7 +286,7 @@ globalThis.DashboardRestore = (() => {
           options.slots.push([id, entry.control]);
         });
         if (!options.slots.length) choices.append(node("p", "This archive has no active timetable slots."));
-        settings.append(choices, history.wrapper);
+        settings.append(choices);
       }
 
       if (selectedMode === "rollback") {
@@ -218,36 +301,49 @@ globalThis.DashboardRestore = (() => {
           policy.append(label(name + (name === id ? "" : " · " + id), input));
           options.rosters.push([id, input]);
         });
-        settings.append(policy, history.wrapper);
+        settings.append(policy);
       }
 
+      if (extraHistory) settings.append(history.wrapper);
+      settings.append(dates);
       const mpr = group("Monthly Performance Report records");
       if (data.mpr.length) {
         const details = node("details");
         details.append(node("summary", "Choose MPR records"));
+        details.append(node("p", "A narrower date range includes monthly MPR records only when it covers the entire month."));
         mprChoices = data.mpr.map((key) => {
           const item = check(key, selectedMode !== "current" || !/^(month|answer)\|/.test(key));
           details.append(item.wrapper);
           return [key, item.control];
         });
         mpr.append(details);
-        mpr.hidden = ["slots", "rollback"].includes(selectedMode);
-        history.control.onchange = () => { mpr.hidden = !history.control.checked; };
         settings.append(mpr);
       }
 
-      read = () => ({
-        mode: selectedMode, history: history.control.checked,
+      function syncHistory() {
+        dates.hidden = mpr.hidden = extraHistory && !history.control.checked;
+      }
+      history.control.addEventListener("change", syncHistory);
+      syncHistory();
+
+      read = () => {
+        if (!dates.hidden && (!from.value || !to.value || !from.checkValidity() || !to.checkValidity() || from.value > to.value)) {
+          throw new Error("Choose an ordered date range within this archive.");
+        }
+        return {
+        mode: selectedMode, history: !dates.hidden, from: dates.hidden ? "" : from.value, to: dates.hidden ? "" : to.value,
         mapped: options.mapped.filter(([, input]) => input.value).map(([id, input]) => [id, input.value]),
-        students: options.students.filter(([, input]) => input.value).map(([id, input]) => [id, input.value]),
+        students: readStudents(),
         slots: options.slots.filter(([, input]) => input.checked).map(([id]) => id),
         rosters: options.rosters.filter(([, input]) => input.value).map(([id, input]) => [id, input.value]),
         excluded: [...excluded], mpr: mprChoices.filter(([, input]) => input.checked).map(([id]) => id),
-      });
+        };
+      };
     }
 
-    const loadPreview = () => run(async () => {
+    const loadPreview = () => run(async (current) => {
       const result = await call("restorePreview", {kind: "Archive", source, options: read()});
+      if (!current()) return;
       status();
       drawPreview(preview, result, (key) => { excluded.add(key); loadPreview(); });
     });
@@ -258,18 +354,28 @@ globalThis.DashboardRestore = (() => {
   }
 
   function openArchive(source) {
-    open("Restore records");
-    return run(async () => {
+    open(page, "Restore records");
+    return run(async (current) => {
       const data = await call("restoreArchiveChoices", {source});
+      if (!current()) return;
       archiveForm(source, data);
       status();
     });
   }
 
+  function closeArchive() {
+    if (inline.hidden) return;
+    inline.hidden = true;
+    generation++;
+    page.content.replaceChildren();
+  }
+
   function openImports() {
-    open("Timetable import history");
-    return run(async () => {
+    open(modal, "Timetable import history");
+    return run(async (current) => {
       const imports = await call("restoreImportHistory");
+      if (!current()) return;
+      const {content} = modal;
       const preview = node("section");
       if (!imports.length) content.append(node("p", "There are no timetable imports with restore history yet."));
       imports.forEach(({id, created, count, undone}) => {
@@ -277,8 +383,9 @@ globalThis.DashboardRestore = (() => {
         row.className = "archive-card";
         row.append(node("h3", created + " (Tashkent)"), node("p", count + " timetable slots"));
         if (undone) row.append(node("p", "Undone"));
-        else row.append(button("Undo import", () => run(async () => {
+        else row.append(button("Undo import", () => run(async (isCurrent) => {
           const result = await call("restorePreview", {kind: "Import", source: id});
+          if (!isCurrent()) return;
           status();
           drawPreview(preview, result);
         })));
@@ -289,5 +396,5 @@ globalThis.DashboardRestore = (() => {
     });
   }
 
-  return {openArchive, openImports};
+  return {openArchive, closeArchive, openImports};
 })();

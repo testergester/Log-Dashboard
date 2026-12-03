@@ -54,6 +54,12 @@ function saveClass_(request) {
       details.shift,details.periodNumber,details.timeRange,details.type,details.grade,details.hours];
     const target = index >= 0 ? index + 2 : sheet.getLastRow() + 1;
     const before = index >= 0 ? timetableWritableRows_(sheet,headers)[index] : null;
+    // Sheets can parse identifiers such as 8E-1 as scientific notation.
+    [['Class ID', id], ['Class name', name]].forEach(function(item) {
+      if (/^[+-]?\d+(?:\.\d+)?e[+-]?\d+$/i.test(item[1])) {
+        sheet.getRange(target, headers.indexOf(item[0]) + 1).setNumberFormat('@');
+      }
+    });
     sheet.getRange(target,1,1,headers.length).setValues([timetableCells_(headers,before,row)]);
     SpreadsheetApp.flush();
     refreshWeeklyView_(spreadsheet);

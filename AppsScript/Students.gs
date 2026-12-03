@@ -239,6 +239,7 @@ function studentGroupSegment_(groupId) {
 function newStudentId_(sheet, groupId, usedIds) {
   const used = usedIds || new Set(rows_(sheet).map(function(row) { return row[0]; }));
   const spreadsheet = sheet.getParent && sheet.getParent();
+  if (spreadsheet) studentIdLinks_(spreadsheet).forEach(function(next, before) { used.add(before); used.add(next); });
   const archived = spreadsheet && spreadsheet.getSheetByName(DASHBOARD.archivedStudents);
   if (archived) rows_(archived).forEach(function(row) {
     if (row[0]) used.add(row[0]);

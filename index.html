@@ -17,14 +17,14 @@
   <script src="./mpr-ui.js?v=fbd8d8784e63" defer></script>
   <script src="./lesson-studio.js?v=f2e5775eb2d5" defer></script>
   <script src="./timetable-model.js?v=bb76f2ffe826" defer></script>
-  <script src="./script.js?v=0a8c63b4d6b2" defer></script>
+  <script src="./script.js?v=e7372666c845" defer></script>
   <link rel="stylesheet" href="./folio.css?v=8635330a0c8e" id="folio-styles" disabled>
   <script src="./timetable-import.js?v=75268a3fcd36" defer></script>
   <script src="./folio.js?v=656edd030e81" defer></script>
-  <link rel="stylesheet" href="./archive.css?v=f05a048c97c8">
-  <script src="./archive.js?v=599950034efa" defer></script>
-  <script src="./restore.js?v=5e2ac69cdb48" defer></script>
-  <meta name="dashboard-version" content="0a8c63b4d6b2">
+  <link rel="stylesheet" href="./archive.css?v=bfc12fb9da91">
+  <script src="./archive.js?v=49de9ba1be34" defer></script>
+  <script src="./restore.js?v=60535fe16bb6" defer></script>
+  <meta name="dashboard-version" content="e7372666c845">
 </head>
 <body>
   <section id="week-preview" class="week-preview" role="region" aria-labelledby="week-preview-title" hidden>
@@ -35,7 +35,7 @@
     <div id="week-preview-grid" class="week-preview-grid" tabindex="0" aria-label="Scroll weekly timetable"></div>
   </section>
   <div class="app-shell">
-    <header class="topbar">
+    <header class="topbar" id="dashboard-topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">T</span>
         <div>
@@ -57,7 +57,7 @@
       <a class="button button-quiet backup-link" href="./backups/dashboard-before-teaching-desk-2026-10-06/index.html">Previous design ↗</a></nav>
     </header>
 
-    <main class="main-content">
+    <main class="main-content" id="dashboard-main">
       <section class="page-heading">
         <div>
           <p class="eyebrow">YOUR TEACHING WEEK</p>
@@ -284,6 +284,22 @@
             <div class="studio-only" id="studio-history"></div>
           </aside></div></div><div class="live-savebar"><span id="save-all-status" role="status" aria-live="polite">Select a class to begin.</span><div class="live-save-actions"><button type="button" class="button button-quiet" id="next-class-button">Next class →</button><button type="button" class="button button-primary" id="save-all-button">Save all <small>⌘ / Ctrl S</small></button></div></div></div><section id="teaching-empty" class="surface teaching-empty"><h2>Choose a class</h2><p>Select a lesson from the timetable to take attendance and write notes.</p></section></div></div></div>
     </main>
+    <main id="archive-page" class="main-content archive-page" aria-labelledby="archive-title" hidden>
+      <header class="archive-page-heading">
+        <div><a href="./index.html" id="archive-close" class="button button-quiet">← Back to dashboard</a><h1 id="archive-title" tabindex="-1">Archive</h1></div>
+        <nav class="archive-actions" aria-label="Archive sections">
+          <button type="button" id="archive-browse" class="button button-quiet" aria-pressed="true">Saved archives</button>
+          <button type="button" id="archive-new" class="button button-quiet" aria-pressed="false">Create archive</button>
+        </nav>
+      </header>
+      <p id="archive-message" role="status"></p>
+      <div id="archive-content"></div>
+      <section id="archive-restore" aria-labelledby="archive-restore-title" hidden>
+        <h2 id="archive-restore-title" tabindex="-1">Restore records</h2>
+        <p id="archive-restore-message" role="status" aria-live="polite"></p>
+        <div id="archive-restore-content"></div>
+      </section>
+    </main>
   </div>
 
   <dialog id="mpr-dialog" aria-labelledby="mpr-title">
@@ -444,15 +460,6 @@
       <p id="record-error" role="alert" class="dialog-error"></p>
       <div class="dialog-actions"><button type="button" id="record-cancel" class="button button-quiet">Cancel</button><button type="submit" id="record-confirm" class="button button-primary">Save changes</button></div>
     </form>
-  </dialog>
-  <dialog id="archive-dialog" aria-labelledby="archive-title">
-    <header class="dialog-heading"><h2 id="archive-title">Archive</h2><button type="button" id="archive-close" class="button button-quiet">Close</button></header>
-    <nav class="archive-actions" aria-label="Archive sections">
-      <button type="button" id="archive-browse" class="button button-quiet" aria-pressed="true">Saved archives</button>
-      <button type="button" id="archive-new" class="button button-quiet" aria-pressed="false">Create archive</button>
-    </nav>
-    <p id="archive-message" role="status"></p>
-    <div id="archive-content"></div>
   </dialog>
   <dialog id="diagnostics-dialog" aria-labelledby="diagnostics-title">
     <div class="dialog-heading"><h2 id="diagnostics-title">Settings &amp; activity log</h2><button type="button" class="button button-quiet" id="diagnostics-close">Close</button></div>

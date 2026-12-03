@@ -64,6 +64,31 @@ function rows_(sheet) {
   return sheet.getRange(2, 1, last - 1, sheet.getLastColumn()).getDisplayValues();
 }
 
+function studentIdLinks_(book) {
+  const sheet = book.getSheetByName(DASHBOARD.studentIdLinks);
+  return studentIdLinksFromRows_(sheet ? rows_(sheet) : []);
+}
+
+function studentIdLinksFromRows_(rows) {
+  const links = new Map();
+  rows.forEach(function(row) {
+    if (!row[0] && !row[1]) return;
+    if (!row[0] || !row[1] || links.has(row[0])) throw new Error('Review duplicate or incomplete rows in Student ID Links.');
+    links.set(row[0], row[1]);
+  });
+  return links;
+}
+
+function currentStudentId_(links, id) {
+  const seen = new Set();
+  while (links.has(id) && links.get(id) !== id) {
+    if (seen.has(id)) throw new Error('Review circular references in Student ID Links.');
+    seen.add(id);
+    id = links.get(id);
+  }
+  return id;
+}
+
 function rowsWithDates_(sheet, dateColumns) {
   const displayRows = rows_(sheet);
   if (!displayRows.length) return displayRows;

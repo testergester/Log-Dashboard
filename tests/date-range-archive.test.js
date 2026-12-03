@@ -162,7 +162,7 @@ test('the backend and browser use the same MPR model', () => {
   assert.equal(backend('ArchiveMprModel'), fs.readFileSync(path.join(__dirname, '..', 'mpr-model.js'), 'utf8'));
 });
 
-function octoberFixture(remove = ['Logs', 'MPR']) {
+function octoberFixture(remove = ['Logs', 'MPR'], prepare = () => {}) {
   const f = fixture();
   const logs = f.tabs.get('LessonLogs').data;
   logs[1][1] = '2026-10-28';
@@ -174,6 +174,7 @@ function octoberFixture(remove = ['Logs', 'MPR']) {
   mpr[1][0] = 'lesson|8A|2026-10-28';
   mpr[1][2] = mpr[1][2].replace('2026-11-30', '2026-10-28');
   mpr[2][0] = 'answer|2026-10|actual';
+  prepare(f);
   const archive = f.commit(f.preview(remove, {from: '2026-10-01', to: '2026-10-31', name: 'October 2026'}));
   f.setClock('2026-12-03 13:00:00');
   return Object.assign(f, {
@@ -228,21 +229,86 @@ test('current classes mode requires an explicit ID match and retains historical 
   assert.equal(timetable.at(-1)[0], 'new-id');
 });
 
-test('selected student restore requires a valid active destination and preserves another current assignment', () => {
-  const f = octoberFixture(['Students', 'Logs']);
+test('transferring selected archived students preserves suffixes, attendance and unchecked classmates', () => {
+  const f = octoberFixture(['Students', 'Logs'], ({tabs}) => {
+    tabs.get('Students').data[1][0] = '8a-jshdkfhkjhjk';
+    tabs.get('Students').data.push(['8a-second', 'Unchecked student', '', '8A']);
+    tabs.get('ClassStudents').data[1][1] = '8a-jshdkfhkjhjk';
+    tabs.get('StudentMeetingRecords').data[1][3] = '8a-jshdkfhkjhjk';
+  });
   const timetable = f.tabs.get('Timetable').data;
   timetable[1][7] = false;
-  timetable.push(['new-id', 'New class', 'English', 1, '11:00', '11:45', '', true]);
-  assert.match(f.restore('students', {students: [['s1', '8A']]}).conflicts[0].message, /Choose an active class/);
-  f.apply(f.restore('students', {students: [['s1', 'new-id']]}));
-  assert.equal(f.tabs.get('Students').data.at(-1)[3], 'new-id');
+  timetable.push(['8a-1', '8A-1', 'English', 1, '11:00', '11:45', '', true]);
+  const id = '8a-jshdkfhkjhjk';
+  const choice = f.context.restoreArchiveChoices_({source: f.archive.id});
+  assert.deepEqual(Array.from(choice.students, row => row.id), [id, '8a-second']);
+  assert.match(f.restore('students', {students: [[id, '8A']]}).conflicts[0].message, /Choose an active class/);
+  const preview = f.restore('students', {students: [[id, '8a-1']]});
+  assert.ok(preview.changes.some(change => change.record.includes('8a-jshdkfhkjhjk → 8a-1-jshdkfhkjhjk')));
+  f.apply(preview);
+  const students = f.tabs.get('Students').data;
+  assert.equal(students.at(-1)[0], '8a-1-jshdkfhkjhjk');
+  assert.equal(students.at(-1)[3], '8a-1');
+  assert.equal(students.some(row => row[0].includes('second')), false);
   const roster = f.tabs.get('ClassStudents').data;
-  assert.equal(roster.at(-1)[0], 'new-id');
+  assert.equal(roster.at(-1)[0], '8a-1');
+  assert.equal(roster.at(-1)[1], '8a-1-jshdkfhkjhjk');
   assert.equal(roster.at(-1)[2], '2026-12-03');
-  timetable[1][7] = true;
-  const repeat = f.restore('students', {students: [['s1', '8A']]});
+  assert.equal(f.tabs.get('StudentMeetingRecords').data.at(-1)[3], id);
+  assert.equal(f.context.loadDashboard_().studentRecords.find(row => row.date === '2026-10-28').studentId, '8a-1-jshdkfhkjhjk');
+  assert.deepEqual(f.tabs.get('Student ID Links').data[1].slice(0, 2), [id, '8a-1-jshdkfhkjhjk']);
+  const repeat = f.restore('students', {history: false, students: [[id, '8a-1']]});
   assert.equal(repeat.canCommit, false);
-  assert.ok(repeat.changes.some(change => change.action === 'Keep current assignment'));
+  assert.ok(repeat.changes.some(change => change.action === 'Skip existing'));
+});
+
+test('roster-only transfer renames retained IDs, preserves excluded history, and refuses a destination collision', () => {
+  const f = octoberFixture(['Logs'], ({tabs}) => {
+    tabs.get('Students').data[1][0] = 'ST-8A-unchange1';
+    tabs.get('ClassStudents').data[1][1] = 'ST-8A-unchange1';
+  });
+  const id = 'ST-8A-unchange1';
+  const destination = '580cf2fc-0361-4ee6-954a-172537af3866';
+  const renamed = 'ST-9A-2-unchange1';
+  f.tabs.get('Timetable').data.push([destination, '9A-2', 'English', 1, '11:00', '11:45', '', true]);
+  f.tabs.get('Students').data.push([renamed, 'Unrelated student', '', destination]);
+  const request = {history: false, students: [[id, destination]]};
+  assert.match(f.restore('students', request).conflicts[0].message, /already assigned/);
+  f.tabs.get('Students').data.pop();
+  f.apply(f.restore('students', request));
+  const roster = f.tabs.get('ClassStudents').data;
+  assert.deepEqual(roster[1].slice(0, 5), ['8A', id, '2026-09-01', '2026-12-03', false]);
+  assert.equal(roster.at(-1)[1], renamed);
+  assert.equal(f.context.loadDashboard_().enrollments.find(row => row.classId === '8A').studentId, renamed);
+  assert.equal(f.tabs.get('LessonLogs').data.some(row => row[1] === '2026-10-28'), false);
+  assert.equal(f.tabs.get('Students').data[1][0], renamed);
+  f.apply(f.restore('students', {history: false, students: [[id, '8A']]}));
+  assert.equal(f.tabs.get('Students').data[1][0], id);
+  assert.equal(f.context.loadDashboard_().enrollments.at(-1).studentId, id);
+});
+
+test('inclusive restore dates select linked records and leave later October dates and monthly MPR archived', () => {
+  const f = octoberFixture(['Logs', 'MPR'], ({tabs}) => {
+    const sheet = tabs.get('LessonLogs').data;
+    for (const date of ['2026-10-27', '2026-10-29']) {
+      const row = sheet[1].slice();
+      row[1] = date;
+      sheet.push(row);
+    }
+  });
+  assert.throws(() => f.restore('history', {from: '2026-09-30', to: '2026-10-28'}), /within the archive/);
+  assert.throws(() => f.restore('history', {from: '2026-10-28', to: '2026-10-27'}), /on or before/);
+  assert.throws(() => f.restore('history', {from: '2026-10-28'}), /both restore dates/);
+  const partial = f.restore('history', {from: '2026-10-27', to: '2026-10-28'});
+  f.apply(partial);
+  const days = () => f.tabs.get('LessonLogs').data.map(row => row[1]).filter(date => date.startsWith('2026-10')).sort();
+  assert.deepEqual(days(), ['2026-10-27', '2026-10-28']);
+  assert.equal(f.tabs.get('AttendanceChecklists').data.at(-1)[1], '2026-10-28');
+  assert.equal(f.context.loadDashboard_(true).mprRecords.some(row => row.key === 'answer|2026-10|actual'), false);
+  assert.ok(f.context.loadDashboard_().archivedMeetings.some(row => row.date === '2026-10-29'));
+  f.apply(f.restore('history'));
+  assert.deepEqual(days(), ['2026-10-27', '2026-10-28', '2026-10-29']);
+  assert.equal(f.context.loadDashboard_(true).mprRecords.some(row => row.key === 'answer|2026-10|actual'), true);
 });
 
 test('selected slots can coexist with a new timetable and detect an overlap', () => {

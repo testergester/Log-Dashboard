@@ -29,6 +29,7 @@ const DASHBOARD = Object.freeze({
   students: 'Students',
   archivedStudents: 'ArchivedStudents',
   enrollments: 'ClassStudents',
+  studentIdLinks: 'Student ID Links',
   checklists: 'AttendanceChecklists',
   studentRecords: 'StudentMeetingRecords',
   timetableHeaders: ['Class ID', 'Class name', 'Subject', 'Weekday', 'Start time', 'End time', 'Room', 'Active', 'Updated at', 'Additional meetings JSON', 'Shift', 'Period', 'Time range', 'Type', 'Grade', 'Hours'],
@@ -36,6 +37,7 @@ const DASHBOARD = Object.freeze({
   studentHeaders: ['Student ID', 'Name', 'Updated at', 'Official Group ID'],
   archivedStudentHeaders: ['Student ID', 'Full name', 'Previous groups JSON', 'Student IDs JSON', 'Removed on', 'Official Group ID', 'Recover'],
   enrollmentHeaders: ['Class ID', 'Student ID', 'Joined on', 'Left on', 'Active', 'Updated at'],
+  studentIdLinkHeaders: ['Previous Student ID', 'Current Student ID', 'Changed at'],
   checklistHeaders: ['Class ID', 'Lesson date', 'Revision', 'Updated at', 'Checklist JSON'],
   studentRecordHeaders: ['Class ID', 'Lesson date', 'Revision', 'Student ID', 'Attendance', 'Participation', 'Note', 'Updated at']
 });

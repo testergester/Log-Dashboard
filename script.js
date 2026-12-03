@@ -139,6 +139,7 @@ function updateAccess() {
   $("#sign-out-button").hidden = !signedIn;
   const archiveButton = $("#archive-open");
   if (archiveButton) archiveButton.hidden = !signedIn;
+  globalThis.DashboardArchive?.syncRoute();
   $("#add-class-button").disabled = !signedIn;
   $("#connection-state").textContent = signedIn ? "Connected" : connected ? "Sign in required" : "Not connected";
   $("#access-title").textContent = connected ? "Welcome back" : "Connect your teaching records";
@@ -264,6 +265,17 @@ function applyDashboardData(data, includeMpr = false) {
   state.enrollments = hasStudentData ? data.enrollments : [];
   state.checklists = hasStudentData ? data.checklists : [];
   state.studentRecords = hasStudentData ? data.studentRecords : [];
+  if (hasStudentData && Array.isArray(data.studentIdLinks) && data.studentIdLinks.length) {
+    const links = new Map(data.studentIdLinks);
+    state.checklistDrafts.forEach((records, key) => {
+      if (!records.some(record => links.has(record.studentId))) return;
+      const unique = new Map(records.map(record => {
+        const studentId = links.get(record.studentId) || record.studentId;
+        return [studentId, {...record, studentId}];
+      }));
+      state.checklistDrafts.set(key, [...unique.values()]);
+    });
+  }
   state.studentsReady = hasStudentData;
   state.meetingScheduleReady = data.meetingScheduleVersion === 1;
   state.studentArchiveReady = data.studentArchiveVersion === 1;

@@ -90,7 +90,7 @@ function restoreArchiveChoices_(request) {
           return {id: row.row + ':' + index, label: restoreScheduleLabel_({name: row.name, meetings: [meeting]})};
         });
       }),
-      students: archived[DASHBOARD.students].rows.filter(function(row) { return row.action === 'Remove'; }).map(function(row) {
+      students: archived[DASHBOARD.students].rows.filter(function(row) { return row.display[0] && row.display[1]; }).map(function(row) {
         return {id: row.display[0], name: row.display[1], group: row.display[3]};
       }),
       mpr: (archived[MPR_SHEET]?.rows || []).map(function(row) { return row.display[0]; }),
@@ -115,9 +115,13 @@ function restoreOptions_(input, kind) {
   if (kind === 'Import') return {mode: 'import'};
   if (!['history', 'current', 'students', 'slots', 'rollback'].includes(input.mode)) throw new Error('Choose a restore option.');
   const schedule = input.mode === 'slots' || input.mode === 'rollback';
-  const history = !schedule || input.history === true;
+  const history = input.mode === 'students' ? input.history !== false : !schedule || input.history === true;
+  if (history && Boolean(input.from) !== Boolean(input.to)) throw new Error('Enter both restore dates.');
+  const from = history && input.from ? date_(input.from) : '';
+  const to = history && input.to ? date_(input.to) : '';
+  if (from && from > to) throw new Error('Restore From must be on or before To.');
   return {
-    mode: input.mode, history: history,
+    mode: input.mode, history: history, from: from, to: to,
     mapped: input.mode === 'current' ? pairs(input.mapped) : [],
     students: input.mode === 'students' ? pairs(input.students) : [],
     slots: input.mode === 'slots' ? ids(input.slots) : [],
@@ -168,11 +172,21 @@ function restoreBuild_(book, entry, options, timestamp, history) {
   const payload = restorePayload_(book, entry);
   const names = [DASHBOARD.timetable, DASHBOARD.students, DASHBOARD.enrollments, DASHBOARD.logs, DASHBOARD.checklists];
   if (entry.kind === 'Archive') names.push.apply(names, Object.keys(payload).filter(function(name) { return !names.includes(name); }));
-  if (options.mode === 'students' || options.mode === 'rollback') names.push(DASHBOARD.archivedStudents);
+  const rosterMode = options.mode === 'students' || options.mode === 'rollback';
+  const optional = [DASHBOARD.archivedStudents, DASHBOARD.studentIdLinks];
+  if (rosterMode) optional.forEach(function(name) { if (!names.includes(name)) names.push(name); });
+  if (options.mode === 'students' && !names.includes(DASHBOARD.studentRecords)) names.push(DASHBOARD.studentRecords);
   const tables = restoreTables_(book, names);
   names.forEach(function(name) {
-    if (!tables[name] && name !== DASHBOARD.archivedStudents) throw new Error(name + ' is missing. Check the dashboard spreadsheet setup.');
+    if (!tables[name] && (!optional.includes(name) || book.getSheetByName(name))) throw new Error(name + ' is missing or has no headers. Check the dashboard spreadsheet setup.');
   });
+  if (rosterMode && !tables[DASHBOARD.studentIdLinks]) {
+    const ids = new Set(book.getSheets().map(function(sheet) { return sheet.getSheetId(); }));
+    let id = 1;
+    while (ids.has(id)) id++;
+    tables[DASHBOARD.studentIdLinks] = {sheetId: id, width: DASHBOARD.studentIdLinkHeaders.length, maxRows: 50,
+      height: 1, headers: DASHBOARD.studentIdLinkHeaders, rows: [], create: true};
+  }
   const state = restoreState_(tables, timestamp);
   if (entry.kind === 'Import') {
     if (history.entries.some(function(item) {
@@ -180,13 +194,22 @@ function restoreBuild_(book, entry, options, timestamp, history) {
     })) state.conflict('import', 'This import has already been undone.');
     else restoreImportPlan_(state, payload);
   } else {
+    const snapshot = archiveCatalog_(book).find(function(meta) { return meta.id === entry.id; });
+    if (!snapshot?.restorable || snapshot.status !== 'Complete') throw new Error('This archive has no verified restore data.');
+    const {from, to} = snapshot.options;
+    if (options.from && (options.from < from || options.to > to)) throw new Error('Restore dates must be within the archive’s date range.');
+    state.range = {from: options.from || from, to: options.to || to,
+      narrowed: Boolean(options.from && (options.from !== from || options.to !== to))};
     state.archiveDate = entry.created.slice(0, 10);
     let active = restoreScheduleRows_(tables[DASHBOARD.timetable]);
     if (options.mode === 'slots' || options.mode === 'rollback') {
       active = restoreSchedulePlan_(state, payload[DASHBOARD.timetable], options);
     }
     if (options.history) restoreHistoricalPlan_(state, payload, options, restoreActiveGroups_(active), restoreEvidenceIndex_(book, history, entry.id).get(entry.id));
-    if (options.mode === 'students' || options.mode === 'rollback') {
+    if (options.mode === 'students') {
+      const archivedIdentities = options.students.length ? archiveEvidence_(book, 'Dashboard').students : [];
+      restoreStudentTransfers_(state, payload, options.students, restoreActiveGroups_(active), archivedIdentities);
+    } else if (options.mode === 'rollback') {
       restoreRosterPlan_(state, payload, options, restoreActiveGroups_(active));
     }
   }
@@ -247,7 +270,13 @@ function restoreCommit_(request) {
     const requests = [];
     let count = 0;
     state.writes.forEach(function(writes, name) {
-      requests.push.apply(requests, restoreTableWrites_(state.tables[name], writes));
+      const table = state.tables[name];
+      if (table.create) {
+        requests.push({addSheet: {properties: {title: name, sheetId: table.sheetId,
+          gridProperties: {rowCount: table.maxRows, columnCount: table.width, frozenRowCount: 1}}}});
+        requests.push(restoreGridWrite_(table.sheetId, 1, 1, [table.headers.map(restoreText_)]));
+      }
+      requests.push.apply(requests, restoreTableWrites_(table, writes));
       count += new Set(writes.map(function(write) { return write.row; })).size;
     });
     const details = {

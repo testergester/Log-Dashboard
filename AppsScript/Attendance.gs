@@ -20,12 +20,15 @@ function saveChecklist_(request) {
     if (attendance === 'excused' && participation !== 0) throw new Error('Excused students cannot receive a participation mark.');
     return {studentId: studentId, attendance: attendance, participation: participation, note: note};
   });
-  const ids = records.map(function(item) { return item.studentId; });
-  if (new Set(ids).size !== ids.length) throw new Error('A student appears more than once.');
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     const spreadsheet = spreadsheet_();
+    const links = studentIdLinks_(spreadsheet);
+    const studentId = function(id) { return currentStudentId_(links, id); };
+    records.forEach(function(record) { record.studentId = studentId(record.studentId); });
+    const ids = records.map(function(item) { return item.studentId; });
+    if (new Set(ids).size !== ids.length) throw new Error('A student appears more than once.');
     if (typeof requireUnarchivedMeeting_ === 'function') requireUnarchivedMeeting_(spreadsheet, classId, date);
     const classSheet = spreadsheet.getSheetByName(DASHBOARD.timetable);
     const lessonDay = (new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7 + 1;
@@ -54,9 +57,10 @@ function saveChecklist_(request) {
     }
     const previousPayload = previousRow && previousRow[4]
       ? parseChecklistJson_(previousRow[4], classId, date, previousRevision) : null;
+    if (previousPayload) previousPayload.records.forEach(function(record) { record.studentId = studentId(record.studentId); });
     const enrolledIds = rowsWithDates_(spreadsheet.getSheetByName(DASHBOARD.enrollments), [2, 3]).filter(function(row) {
       return row[0] === classId && enrolledOn_(row, date);
-    }).map(function(row) { return row[1]; });
+    }).map(function(row) { return studentId(row[1]); });
     if (Array.from(new Set(enrolledIds)).some(function(id) { return ids.indexOf(id) < 0; })) {
       throw new Error('The class roster changed. Reload the dashboard before saving.');
     }
@@ -66,14 +70,16 @@ function saveChecklist_(request) {
     const previousIds = previousPayload ? previousPayload.records.map(function(item) { return item.studentId; })
       : checklistRowNumber ? rowsWithDates_(spreadsheet.getSheetByName(DASHBOARD.studentRecords), [1])
         .filter(function(row) { return row[0] === classId && row[1] === date && row[2] === previousRevision; })
-        .map(function(row) { return row[3]; }) : [];
+        .map(function(row) { return studentId(row[3]); }) : [];
     const archiveSheet = spreadsheet.getSheetByName(DASHBOARD.archivedStudents);
     if (archiveSheet) rows_(archiveSheet).forEach(function(row) {
-      if (previousIds.indexOf(row[0]) >= 0 && !studentNames[row[0]]) studentNames[row[0]] = row[1];
+      const id = studentId(row[0]);
+      if (previousIds.indexOf(id) >= 0 && !studentNames[id]) studentNames[id] = row[1];
     });
     if (typeof archiveEvidence_ === 'function' && previousIds.some(function(id) { return !studentNames[id]; })) {
       archiveEvidence_(spreadsheet, 'Dashboard').students.forEach(function(student) {
-        if (previousIds.includes(student.id) && !studentNames[student.id]) studentNames[student.id] = student.name;
+        const id = studentId(student.id);
+        if (previousIds.includes(id) && !studentNames[id]) studentNames[id] = student.name;
       });
     }
     if (ids.some(function(id) { return !studentNames[id]; })) {
