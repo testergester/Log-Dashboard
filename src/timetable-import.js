@@ -1,11 +1,23 @@
 import * as store from './firebase-client.js';
 import {key,mutation} from './data-model.js';
 import {importClasses} from './timetable-format.js';
+import {normalizeBellSchedule,buildBellPeriods} from './grading-rules.js';
 
 const DAYS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+let pdfJsPromise=null;
+async function loadPdfJs(){
+  if(!pdfJsPromise){
+    pdfJsPromise=(async()=>{
+      const mod=await import(/* @vite-ignore */ new URL('./vendor/pdf.min.mjs',window.location.href).href);
+      mod.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.min.mjs',window.location.href).href;
+      return mod;
+    })().catch(err=>{pdfJsPromise=null;throw new Error('Unable to load the PDF reader. Please try again.');});
+  }
+  return pdfJsPromise;
+}
 export function attachTimetableImport({getState,onReload}) {
   const $=id=>document.getElementById(id),dialog=$('timetable-import-dialog');
-  let drafts=[],image='',abort,epoch=0,busy=false,saving=false;
+  let drafts=[],image='',abort,epoch=0,busy=false,saving=false,pdfDoc=null,pdfPage=1;
   const status=(message,error=false)=>{$('timetable-import-status').textContent=message;$('timetable-import-status').classList.toggle('dialog-error',error);};
   const selected=()=>importClasses(drafts.filter(d=>d.included));
   function validate(){
@@ -35,6 +47,7 @@ export function attachTimetableImport({getState,onReload}) {
       const fields=document.createElement('div');fields.className='timetable-import-fields';card.append(fields);
       field(fields,'Group ID',c.requestedId,v=>c.requestedId=v,{max:80});
       field(fields,'Class name',c.name,v=>c.name=v);field(fields,'Subject',c.subject,v=>c.subject=v);
+      field(fields,'Type',c.activityType||'regular',v=>c.activityType=v,{options:[['regular','Regular class'],['eca','Extra Curricular (ECA)'],['master_class','Master class'],['fakultativ','Fakultativ']]});
       c.meetings.forEach((m,mi)=>{
         const row=document.createElement('div');row.className='timetable-import-meeting';card.append(row);
         field(row,'Day',m.weekday,v=>m.weekday=Number(v),{options:[[0,'Choose day'],...DAYS.map((d,i)=>[i+1,d])]});
@@ -46,18 +59,89 @@ export function attachTimetableImport({getState,onReload}) {
     });
     $('timetable-import-review').hidden=!drafts.length;validate();
   }
-  function reset(){epoch++;abort?.abort();abort=null;drafts=[];image='';busy=false;saving=false;$('timetable-import-file').value='';$('timetable-import-image').removeAttribute('src');$('timetable-import-image').hidden=true;$('timetable-import-read').disabled=true;$('timetable-import-file').disabled=false;$('timetable-import-review').hidden=true;$('timetable-import-classes').replaceChildren();$('timetable-import-warnings').textContent='';status('');}
+  async function renderPdfPage(num,version){
+    if(!pdfDoc)return;
+    pdfPage=Math.max(1,Math.min(num,pdfDoc.numPages));
+    status(`Rendering PDF page ${pdfPage} of ${pdfDoc.numPages}…`);
+    const page=await pdfDoc.getPage(pdfPage);
+    const baseViewport=page.getViewport({scale:1});
+    const maxDim=2400;
+    const scale=Math.min(2.2,maxDim/Math.max(baseViewport.width,baseViewport.height,1));
+    const viewport=page.getViewport({scale});
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.ceil(viewport.width);
+    canvas.height=Math.ceil(viewport.height);
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#ffffff';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    await page.render({canvasContext:ctx,viewport}).promise;
+    if(version!==epoch)return;
+    let data=canvas.toDataURL('image/png');
+    if(data.length>7.5*1024*1024*1.37)data=canvas.toDataURL('image/jpeg',0.92);
+    image=data;
+    $('timetable-import-image').src=data;
+    $('timetable-import-image').hidden=false;
+    $('timetable-import-read').disabled=false;
+    const nav=$('timetable-import-pdf-nav');
+    if(nav){
+      nav.hidden=pdfDoc.numPages<=1;
+      $('timetable-import-pdf-page').textContent=`Page ${pdfPage} of ${pdfDoc.numPages}`;
+      $('timetable-import-pdf-prev').disabled=pdfPage<=1;
+      $('timetable-import-pdf-next').disabled=pdfPage>=pdfDoc.numPages;
+    }
+    status(pdfDoc.numPages>1?`PDF page ${pdfPage} of ${pdfDoc.numPages} ready. Click Read timetable to send this page to DeepSeek.`:'PDF ready. Click Read timetable to send it to DeepSeek.');
+  }
+  function currentBellSchedule(){
+    const saved=getState().gradingSettings||{};
+    return normalizeBellSchedule({
+      dayStart:$('timetable-bell-start')?.value||saved.dayStart,
+      periodMinutes:Number($('timetable-bell-period')?.value||saved.periodMinutes),
+      breakMinutes:Number($('timetable-bell-break')?.value??saved.breakMinutes),
+      afternoonStart:$('timetable-bell-afternoon')?.value||saved.afternoonStart,
+      periodsPerShift:saved.periodsPerShift,
+    });
+  }
+  function updateBellPreview(){
+    const el=$('timetable-bell-preview');if(!el)return;
+    const {morning,afternoon}=buildBellPeriods(currentBellSchedule());
+    el.textContent=`Morning L1: ${morning[0]?.start}–${morning[0]?.end}, L2: ${morning[1]?.start}–${morning[1]?.end} … L${morning.length}: ${morning.at(-1)?.start}–${morning.at(-1)?.end} · Afternoon L1: ${afternoon[0]?.start}–${afternoon[0]?.end}`;
+  }
+  function syncBellInputsFromSettings(){
+    const bell=normalizeBellSchedule(getState().gradingSettings||{});
+    if($('timetable-bell-start'))$('timetable-bell-start').value=bell.dayStart;
+    if($('timetable-bell-period'))$('timetable-bell-period').value=String(bell.periodMinutes);
+    if($('timetable-bell-break'))$('timetable-bell-break').value=String(bell.breakMinutes);
+    if($('timetable-bell-afternoon'))$('timetable-bell-afternoon').value=bell.afternoonStart;
+    updateBellPreview();
+  }
+  ['timetable-bell-start','timetable-bell-period','timetable-bell-break','timetable-bell-afternoon'].forEach(id=>$(id)?.addEventListener('input',updateBellPreview));
+  function reset(){epoch++;abort?.abort();abort=null;pdfDoc?.destroy?.().catch(()=>{});pdfDoc=null;pdfPage=1;drafts=[];image='';busy=false;saving=false;$('timetable-import-file').value='';$('timetable-import-image').removeAttribute('src');$('timetable-import-image').hidden=true;if($('timetable-import-pdf-nav'))$('timetable-import-pdf-nav').hidden=true;$('timetable-import-read').disabled=true;$('timetable-import-file').disabled=false;$('timetable-import-review').hidden=true;$('timetable-import-classes').replaceChildren();$('timetable-import-warnings').textContent='';status('');syncBellInputsFromSettings();}
   $('import-timetable-button').onclick=()=>{reset();dialog.showModal();};
   $('timetable-import-close').onclick=()=>{if(!saving)dialog.close();};
+  $('timetable-import-pdf-prev')?.addEventListener('click',()=>{if(pdfDoc&&!busy&&pdfPage>1)renderPdfPage(pdfPage-1,epoch).catch(e=>status(e.message,true));});
+  $('timetable-import-pdf-next')?.addEventListener('click',()=>{if(pdfDoc&&!busy&&pdfPage<pdfDoc.numPages)renderPdfPage(pdfPage+1,epoch).catch(e=>status(e.message,true));});
   dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
   dialog.addEventListener('close',()=>{if(!saving)reset();});
   store.observeAuth(()=>{if(dialog.open)dialog.close();reset();});
   $('timetable-import-file').addEventListener('change',async()=>{
-    abort?.abort();const version=++epoch;drafts=[];render();image='';$('timetable-import-read').disabled=true;
-    $('timetable-import-warnings').textContent='';$('timetable-import-image').hidden=true;
+    abort?.abort();const version=++epoch;pdfDoc?.destroy?.().catch(()=>{});pdfDoc=null;pdfPage=1;drafts=[];render();image='';$('timetable-import-read').disabled=true;
+    $('timetable-import-warnings').textContent='';$('timetable-import-image').hidden=true;if($('timetable-import-pdf-nav'))$('timetable-import-pdf-nav').hidden=true;
     const file=$('timetable-import-file').files[0];if(!file)return;
     try{
-      if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8*1024*1024)throw new Error('Choose a PNG, JPEG or WebP image smaller than 8 MB.');
+      const isPdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name||'');
+      if(file.size>8*1024*1024)throw new Error('Choose an image or PDF smaller than 8 MB.');
+      if(isPdf){
+        status('Loading PDF…');
+        const pdfjs=await loadPdfJs();
+        if(version!==epoch)return;
+        const bytes=new Uint8Array(await file.arrayBuffer());
+        if(version!==epoch)return;
+        pdfDoc=await pdfjs.getDocument({data:bytes}).promise;
+        if(version!==epoch){pdfDoc.destroy().catch(()=>{});pdfDoc=null;return;}
+        await renderPdfPage(1,version);
+        return;
+      }
+      if(!['image/png','image/jpeg','image/webp'].includes(file.type))throw new Error('Choose a PNG, JPEG, WebP image or a PDF file smaller than 8 MB.');
       const bitmap=await createImageBitmap(file);const pixels=bitmap.width*bitmap.height;bitmap.close();if(pixels>40000000)throw new Error('This image is too large. Crop it to the timetable first.');
       const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Unable to open this image.'));reader.readAsDataURL(file);});
       if(version!==epoch)return;image=data;$('timetable-import-image').src=data;$('timetable-import-image').hidden=false;$('timetable-import-read').disabled=false;status('Ready to read. Your image will be sent to DeepSeek.');
@@ -69,7 +153,7 @@ export function attachTimetableImport({getState,onReload}) {
     try{
       const token=await user.getIdToken();
       if(version!==epoch)return;
-      const response=await fetch('/api/timetable/extract',{method:'POST',signal:abort.signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({image})});
+      const response=await fetch('/api/timetable/extract',{method:'POST',signal:abort.signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({image,bellSchedule:currentBellSchedule()})});
       let data;try{data=await response.json();}catch{throw new Error('The timetable server is unavailable. Start the dashboard with its Node server.');}
       if(version!==epoch||store.currentUser()?.uid!==user.uid)return;
       if(!response.ok)throw new Error(data.error||'Unable to read this image.');

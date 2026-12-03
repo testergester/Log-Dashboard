@@ -78,3 +78,15 @@ test('bulk student profiles and memberships save atomically with private access'
  await assertFails(update(ref(bob,base('bob')),out.changes));
  assert.deepEqual((await get(ref(bob,base('bob')))).val(),before);
 });
+test('independent grading settings, assessments, marks, ФО succeed and school nodes deny direct client access',async()=>{
+ await assertSucceeds(perform(alice,'alice','saveGradingSettings',{settings:{mode:'termbook',currentTerm:1,academicYear:'2026-2027',foMax:10,sorTotalMax:50,sochTotalMax:40}}));
+ const s=Object.values((await get(ref(alice,base('alice')+'/students'))).val())[0];
+ const a=await assertSucceeds(perform(alice,'alice','saveAssessment',{assessment:{classId:'B',term:1,type:'СОР',name:'СОР 1',date:'2026-10-15',parts:[{name:'P1',skill:'Reading',max:20},{name:'P2',skill:'Writing',max:15},{name:'P3',skill:'Speaking',max:15}]}}));
+ await assertSucceeds(perform(alice,'alice','saveAssessmentRow',{assessmentId:a.result.id,studentId:s.id,scores:[18.5,14,13]}));
+ await assertSucceeds(perform(alice,'alice','saveFormativeMark',{classId:'B',term:1,academicYear:'2026-2027',studentId:s.id,score:9.5}));
+ await assertSucceeds(perform(alice,'alice','archiveAssessment',{assessmentId:a.result.id,reason:'Done'}));
+ await assertSucceeds(perform(alice,'alice','restoreAssessment',{assessmentId:a.result.id}));
+ await assertFails(get(ref(alice,'teachingDashboard/v1/schools/SCH-1')));
+ await assertFails(set(ref(alice,'teachingDashboard/v1/schools/SCH-1/meta'),{id:'SCH-1'}));
+ await assertFails(get(ref(bob,'teachingDashboard/v1/loginAliases/x')));
+});

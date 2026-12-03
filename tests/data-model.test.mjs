@@ -26,3 +26,57 @@ test('attendance, lesson snapshots, archives and recovery preserve identity and 
 });
 test('roster omission and duplicate attendance entries are rejected',()=>{const db={};apply(db,'saveClass',{class:group});const{student}=apply(db,'saveStudent',{student:{name:'Alice',classId:'10.B'}});const r={studentId:student.id,attendance:'present',participation:0,note:''};assert.throws(()=>apply(db,'saveChecklist',{checklist:{classId:'10.B',date:'2026-10-15',records:[r,r]}}),/duplicate/);});
 test('student official group is immutable and lesson recovery never overwrites',()=>{const db={};apply(db,'saveClass',{class:group});const{student}=apply(db,'saveStudent',{student:{name:'Alice',classId:'10.B'}});assert.throws(()=>apply(db,'saveStudent',{student:{...student,classId:'Other'}}),/cannot be changed/);apply(db,'saveLog',{log:{classId:'10.B',date:'2026-10-15'}});apply(db,'archiveLog',{classId:'10.B',date:'2026-10-15',reason:'Old'});apply(db,'saveLog',{log:{classId:'10.B',date:'2026-10-15'}});assert.throws(()=>apply(db,'restoreLog',{classId:'10.B',date:'2026-10-15'}),/already exists/);});
+test('bulk group actions archive, restore, set room, and permanently delete archived groups',()=>{
+ const db={};
+ apply(db,'saveClass',{class:{...group,meetings:[{weekday:1,start:'08:00',end:'08:45',room:'101'},{weekday:3,start:'08:00',end:'08:45',room:'101'}]}});
+ apply(db,'saveClass',{class:{requestedId:'9.A',name:'9A',subject:'English',weekday:2,start:'10:00',end:'10:45',room:'102'}});
+ const {student:bob}=apply(db,'saveStudent',{student:{name:'Bob',classId:'9.A'}});
+ apply(db,'saveLog',{log:{classId:'9.A',date:'2026-10-15',notes:'Unit 1'}});
+ apply(db,'saveChecklist',{checklist:{classId:'9.A',date:'2026-10-15',records:[{studentId:bob.id,attendance:'present',participation:1,note:''}]}});
+ apply(db,'saveAssessment',{assessment:{classId:'9.A',term:1,type:'СОР',name:'Unit 1',parts:[{name:'Reading',max:10},{name:'Writing',max:10},{name:'Speaking',max:10}]}});
+ apply(db,'saveFormativeMark',{classId:'9.A',term:1,studentId:bob.id,score:9});
+ apply(db,'bulkSetClassRoom',{classIds:['10.B','9.A'],room:'204'});
+ assert.equal(db.timetable[key('10.B')].room,'204');
+ assert.equal(db.timetable[key('10.B')].meetings[1].room,'204');
+ assert.equal(db.timetable[key('10.B')].meetings[3].room,'204');
+ assert.equal(db.timetable[key('9.A')].room,'204');
+ assert.equal(db.timetable[key('9.A')].meetings[2].room,'204');
+ assert.throws(()=>apply(db,'deleteClass',{classId:'9.A'}),/Archive the group/);
+ apply(db,'bulkArchiveClasses',{classIds:['10.B','9.A']});
+ assert.equal(db.timetable[key('10.B')].active,false);
+ assert.equal(db.timetable[key('9.A')].active,false);
+ // Archiving preserves group data until restored
+ assert.equal(Object.keys(db.students).length,1);
+ assert.equal(Object.keys(db.lessonLogs).length,1);
+ apply(db,'bulkRestoreClasses',{classIds:['10.B']});
+ assert.equal(db.timetable[key('10.B')].active,true);
+ // Permanent delete removes the group and all of its data
+ apply(db,'deleteClass',{classId:'9.A'});
+ assert.equal(db.timetable[key('9.A')],undefined);
+ assert.equal(Object.keys(db.students).length,0);
+ assert.equal(Object.keys(db.classStudents).length,0);
+ assert.equal(Object.keys(db.lessonLogs).length,0);
+ assert.equal(Object.keys(db.attendanceChecklists).length,0);
+ assert.equal(Object.keys(db.assessments).length,0);
+ assert.equal(Object.keys(db.termFormative).length,0);
+});
+test('clearTimetable clears weekly schedule while keeping active classes and students intact',()=>{
+ const db={};
+ apply(db,'saveClass',{class:{requestedId:'9_D',name:'9 D',subject:'English',weekday:1,start:'08:00',end:'08:45',room:'101'}});
+ const {student}=apply(db,'saveStudent',{student:{name:'Ali',classId:'9_D'}});
+ apply(db,'clearTimetable',{});
+ assert.equal(db.timetable[key('9_D')].active,true);
+ assert.equal(db.timetable[key('9_D')].scheduled,false);
+ assert.equal(db.students[key(student.id)].name,'Ali');
+ apply(db,'saveClass',{class:{id:'9_D',name:'9 D',subject:'English',weekday:2,start:'09:00',end:'09:45',room:'202'}});
+ assert.equal(db.timetable[key('9_D')].scheduled,undefined);
+ assert.equal(db.timetable[key('9_D')].meetings[2].start,'09:00');
+});
+test('saveChecklist allows Group 1-only attendance when class subgroup is 1',()=>{
+ const db={};
+ apply(db,'saveClass',{class:{requestedId:'11_A',name:'11 A',subject:'English',subgroup:1,weekday:1,start:'08:00',end:'08:45',room:'101'}});
+ const {student:g1}=apply(db,'saveStudent',{student:{name:'Ali',classId:'11_A',subjectGroups:{english:1}}});
+ apply(db,'saveStudent',{student:{name:'Vali',classId:'11_A',subjectGroups:{english:2}}});
+ const saved=apply(db,'saveChecklist',{checklist:{classId:'11_A',date:'2026-10-15',records:[{studentId:g1.id,attendance:'present',participation:1,note:''}]}});
+ assert.equal(saved.recordCount,1);
+});

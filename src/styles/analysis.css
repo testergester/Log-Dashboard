@@ -164,3 +164,17 @@
 :root .attendance-status.is-absent { color: #914800; background: #fff0df; }
 :root .attendance-status.is-late { color: #653b99; background: #f1eaff; }
 :root .attendance-status.is-excused { color: #255c91; background: #e9f3ff; }
+
+
+/* PEDTECH Skill Heatmap & 2x2 Matrix */
+.trend-bar span.is-low { background: #c94a44; }
+.trend-bar span.is-high { background: #2f7d4d; }
+.pedtech-quadrants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pedtech-quad { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 4px; background: #fbfcfa; }
+.pedtech-quad span { font-size: 12px; font-weight: 600; color: var(--muted); }
+.pedtech-quad strong { font-size: 24px; color: var(--navy); line-height: 1.1; }
+.pedtech-quad small { font-size: 11.5px; color: var(--muted); }
+.pedtech-quad.is-warn { border-left: 3px solid #d48806; }
+.pedtech-quad.is-danger { border-left: 3px solid #c94a44; }
+.pedtech-quad.is-info { border-left: 3px solid #2b6cb0; }
+.pedtech-quad.is-good { border-left: 3px solid #2f7d4d; }

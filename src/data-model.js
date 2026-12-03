@@ -1,8 +1,10 @@
 // Pure domain operations. Firebase transport and UI stay outside this module.
 import {studentIdentity} from './student-import-model.js';
-export const SECTIONS = ['timetable','students','classStudents','lessonLogs','attendanceChecklists','archivedStudents','archivedLessonLogs'];
+import {DEFAULT_GRADING_POLICY, DEFAULT_BELL_SCHEDULE, normalizePolicy, normalizeBellSchedule, isNumericScore} from './grading-rules.js';
+export const SECTIONS = ['timetable','students','classStudents','lessonLogs','attendanceChecklists','archivedStudents','archivedLessonLogs','gradingSettings','assessments','termFormative','archivedAssessments'];
 export const key = id => 'k' + Array.from(new TextEncoder().encode(String(id)), b => b.toString(16).padStart(2,'0')).join('');
 export const meetingKey = (classId,date) => key(classId) + '_' + date;
+export const termKey = (classId,academicYear,term) => `${key(classId)}_${String(academicYear).replace(/[^0-9-]/g,'')}_t${Number(term)}`;
 const values = value => Object.values(value || {});
 const fail = message => { throw new Error(message); };
 const text = (v,label,max=120,required=true) => {
@@ -17,11 +19,74 @@ export const dateValue = v => {
 const time = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? v : fail('Time must use HH:MM.');
 const must = (v,message) => v || fail(message);
 export const enrolledOn = (e,date) => e.joinedOn<=date && (!e.leftOn || date<e.leftOn);
+export function findFreeMeetingSlot(timetable={}) {
+  const active = values(timetable).filter(c => c && c.active && c.scheduled !== false);
+  const toClock = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  const overlaps = (day, start, end) => active.some(c =>
+    values(c.meetings).some(m => Number(m.weekday) === day && start < m.end && end > m.start)
+  );
+  for (let day = 1; day <= 7; day++) {
+    for (let startM = 8 * 60; startM + 45 <= 22 * 60; startM += 50) {
+      const start = toClock(startM), end = toClock(startM + 45);
+      if (!overlaps(day, start, end)) return { weekday: day, start, end, room: '' };
+    }
+    for (let startM = 7 * 60; startM + 30 <= 23 * 60; startM += 30) {
+      const start = toClock(startM), end = toClock(startM + 30);
+      if (!overlaps(day, start, end)) return { weekday: day, start, end, room: '' };
+    }
+  }
+  fail('No free weekly timetable slot is available. Edit or archive an existing class first.');
+}
+function normalizeSubjectGroups(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const id = String(k || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+    const num = Number(v);
+    if (id && (num === 1 || num === 2)) out[id] = num;
+  }
+  return Object.keys(out).length ? out : null;
+}
+function unpackAssessment(a) {
+  const parts = Array.isArray(a.parts)
+    ? a.parts
+    : Object.entries(a.parts || {}).sort((x, y) => Number(x[0]) - Number(y[0])).map(([, p]) => p);
+  const marks = {};
+  for (const entry of values(a.marks)) {
+    if (!entry?.studentId) continue;
+    const arr = Array.from({ length: parts.length }, (_, idx) => {
+      const val = entry.scores?.[idx] ?? entry.scores?.[String(idx)];
+      return typeof val === 'number' && Number.isFinite(val) ? val : null;
+    });
+    marks[entry.studentId] = arr;
+  }
+  return { ...a, parts, marks };
+}
 export function dashboardData(db={}) {
   const checklists=values(db.attendanceChecklists).map(c=>({...c,date:c.lessonDate,records:values(c.records),recordCount:values(c.records).length,storage:'firebase-v1'}));
+  const rawSettings = db.gradingSettings?.current || null;
+  const bell = normalizeBellSchedule(rawSettings || DEFAULT_BELL_SCHEDULE);
+  const gradingSettings = {
+    ...normalizePolicy(rawSettings || DEFAULT_GRADING_POLICY),
+    ...bell,
+    currentTerm: rawSettings?.currentTerm || 1,
+    academicYear: rawSettings?.academicYear || '2026-2027',
+    schoolName: rawSettings?.schoolName || '',
+    teacherName: rawSettings?.teacherName || '',
+    classOverrides: rawSettings?.classOverrides || {},
+    revision: rawSettings?.revision || 0,
+    updatedAt: rawSettings?.updatedAt || null,
+  };
+  const assessments = values(db.assessments).map(unpackAssessment);
+  const archivedAssessments = values(db.archivedAssessments).map(unpackAssessment);
+  const termFormative = values(db.termFormative).map(tf => ({
+    ...tf,
+    scores: Object.fromEntries(values(tf.records).filter(r => r?.studentId && typeof r.score === 'number').map(r => [r.studentId, r.score])),
+  }));
   return {classes:values(db.timetable),students:values(db.students),enrollments:values(db.classStudents),logs:values(db.lessonLogs),archivedStudents:values(db.archivedStudents),archivedLogs:values(db.archivedLessonLogs),
     checklists,studentRecords:checklists.flatMap(c=>c.records.map(r=>({...r,classId:c.classId,date:c.date,updatedAt:c.updatedAt}))),
-    timezone:'Asia/Tashkent',meetingScheduleVersion:1,studentArchiveVersion:1,extendedAttendanceVersion:1,lessonDetailsVersion:1};
+    gradingSettings,assessments,archivedAssessments,termFormative,
+    timezone:'Asia/Tashkent',meetingScheduleVersion:1,studentArchiveVersion:1,extendedAttendanceVersion:1,lessonDetailsVersion:1,gradingVersion:1};
 }
 export function mutation(db,action,f,ctx) {
   const {uuid,today,timestamp}=ctx, changes={};
@@ -40,9 +105,17 @@ export function mutation(db,action,f,ctx) {
   let result;
   if(action==='importTimetable') {
     if(!Array.isArray(f.classes)||!f.classes.length||f.classes.length>100) fail('Choose 1–100 classes to import.');
+    const allowUpdate=Boolean(f.allowUpdate);
     const staged={...db,timetable:{...db.timetable}};
+    if(allowUpdate){
+      const updatingIds=new Set(f.classes.map(item=>item.id).filter(Boolean));
+      for(const cid of updatingIds){
+        const ck=key(cid),existing=staged.timetable?.[ck];
+        if(existing&&existing.active) staged.timetable[ck]={...existing,meetings:{}};
+      }
+    }
     for(const item of f.classes){
-      if(item.id) fail('Timetable import can only add new classes.');
+      if(item.id && !allowUpdate) fail('Timetable import can only add new classes.');
       const out=mutation(staged,'saveClass',{class:item},ctx);
       Object.assign(changes,out.changes);
       staged.timetable[key(out.result.id)]=out.result;
@@ -60,39 +133,162 @@ export function mutation(db,action,f,ctx) {
       const start=time(m.start),end=time(m.end); if(start>=end) fail('End time must be after start time.');
       return [day,{weekday:day,start,end,room:text(m.room,'room',120,false)}];
     }));
-    if(values(meetings).length!==rows.length) fail('Choose each weekday only once.');
-    for(const c of values(db.timetable).filter(c=>c.id!==id&&c.active))
+    if(values(meetings).length!==rows.length) fail((i.name||id)+': choose each weekday only once.');
+    for(const c of values(db.timetable).filter(c=>c.id!==id&&c.active&&c.scheduled!==false))
       for(const m of values(meetings)) for(const other of values(c.meetings))
         if(m.weekday===other.weekday&&m.start<other.end&&m.end>other.start) fail('A meeting overlaps with '+c.name+'.');
     const first=meetings[Number(i.weekday)];
-    result=put('timetable',key(id),{id,name:text(i.name,'class name'),subject:text(i.subject,'subject'),...first,meetings,active:true,...stamp(old)});
+    const activityType=['regular','eca','master_class','fakultativ'].includes(i.activityType)?i.activityType:(old?.activityType||'regular');
+    const subgroup=i.subgroup===1||i.subgroup===2?i.subgroup:(i.subgroup===null?null:(old?.subgroup||null));
+    result=put('timetable',key(id),{id,name:text(i.name,'class name'),subject:text(i.subject,'subject'),...first,meetings,active:true,...(activityType!=='regular'?{activityType}:{}),...(subgroup?{subgroup}:{}),...stamp(old)});
+  } else if(action==='clearTimetable') {
+    const activeScheduled=values(db.timetable).filter(c=>c&&c.active&&c.scheduled!==false);
+    if(!activeScheduled.length) fail('There are no scheduled classes to clear.');
+    for(const old of activeScheduled){
+      put('timetable',key(old.id),{...old,scheduled:false,...stamp(old)});
+    }
+    result='reload';
   } else if(action==='archiveClass'||action==='restoreClass') {
     const old=getClass(f.classId);
-    if(action==='restoreClass')for(const c of values(db.timetable).filter(c=>c.id!==old.id&&c.active))for(const m of values(old.meetings))for(const other of values(c.meetings))if(m.weekday===other.weekday&&m.start<other.end&&m.end>other.start)fail('A meeting overlaps with '+c.name+'. Edit the active class before restoring.');
+    if(action==='restoreClass'&&old.scheduled!==false)for(const c of values(db.timetable).filter(c=>c.id!==old.id&&c.active&&c.scheduled!==false))for(const m of values(old.meetings))for(const other of values(c.meetings))if(m.weekday===other.weekday&&m.start<other.end&&m.end>other.start)fail('A meeting overlaps with '+c.name+'. Edit the active class before restoring.');
     result=put('timetable',key(old.id),{...old,active:action==='restoreClass',...stamp(old)});
     result={...result,archived:!result.active};
+  } else if(action==='deleteClass') {
+    const old=getClass(f.classId);
+    if(old.active) fail('Archive the group before permanently deleting it.');
+    const ck=key(old.id);
+    put('timetable',ck,null);
+    const belongs=r=>r&&(r.classId===old.id||r.officialGroupId===old.id||r.classKey===ck);
+    for(const section of ['students','archivedStudents','classStudents','lessonLogs','archivedLessonLogs','attendanceChecklists','assessments','archivedAssessments','termFormative']){
+      for(const [recKey,rec] of Object.entries(db[section]||{})){
+        if(belongs(rec)) put(section,recKey,null);
+      }
+    }
+    if(db.gradingSettings?.current?.classOverrides?.[ck]){
+      const cur=db.gradingSettings.current;
+      const nextOverrides={...cur.classOverrides};
+      delete nextOverrides[ck];
+      const {classOverrides:_drop,...rest}=cur;
+      put('gradingSettings','current',{...rest,...(Object.keys(nextOverrides).length?{classOverrides:nextOverrides}:{}),...stamp(cur)});
+    }
+    result='reload';
+  } else if(action==='bulkArchiveClasses'||action==='bulkRestoreClasses') {
+    const ids=Array.isArray(f.classIds)?[...new Set(f.classIds)]:[];
+    if(!ids.length) fail('Select at least one group.');
+    const staged={...db,timetable:{...db.timetable}};
+    const sub=action==='bulkArchiveClasses'?'archiveClass':'restoreClass';
+    for(const cid of ids){
+      const old=staged.timetable?.[key(cid)];
+      if(!old) continue;
+      if((sub==='archiveClass'&&!old.active)||(sub==='restoreClass'&&old.active)) continue;
+      const out=mutation(staged,sub,{classId:cid},ctx);
+      Object.assign(changes,out.changes);
+      staged.timetable[key(cid)]=out.changes['timetable/'+key(cid)];
+    }
+    result='reload';
+  } else if(action==='bulkSetClassRoom') {
+    const ids=Array.isArray(f.classIds)?[...new Set(f.classIds)]:[];
+    if(!ids.length) fail('Select at least one group.');
+    const room=text(f.room??'','room',120,false);
+    for(const cid of ids){
+      const old=db.timetable?.[key(cid)];
+      if(!old) continue;
+      const meetings=Object.fromEntries(
+        Object.entries(old.meetings||{}).map(([day,m])=>[day,{...m,room}])
+      );
+      put('timetable',key(old.id),{...old,room,meetings,...stamp(old)});
+    }
+    result='reload';
   } else if(action==='importStudents') {
     if(!Array.isArray(f.students)||!f.students.length||f.students.length>500)fail('Choose 1–500 students to import.');
     const staged={...db,students:{...db.students},classStudents:{...db.classStudents}};
-    const seen=new Set([...values(db.students),...values(db.archivedStudents)].map(s=>studentIdentity(s.name,s.officialGroupId)));
+    const existingKeys=new Set();
+    for(const s of [...values(db.students),...values(db.archivedStudents)]){
+      if(s.sourceName) existingKeys.add(studentIdentity(s.sourceName,s.officialGroupId));
+      existingKeys.add(studentIdentity(s.name,s.officialGroupId));
+    }
+    const seen=new Set(existingKeys);
     for(const item of f.students){
-      const name=text(item.name,'student name'),c=getClass(item.classId);
-      if(/[\r\n\t]/.test(name))fail('Student names must use one line.');
+      const name=text(item.name,'student name',150),c=getClass(item.classId);
+      const sourceName=item.sourceName!==undefined&&item.sourceName!==null&&String(item.sourceName).trim()!==''
+        ? text(item.sourceName,'original student name',150)
+        : '';
+      if(/[\r\n\t]/.test(name)||(sourceName&&/[\r\n\t]/.test(sourceName)))fail('Student names must use one line.');
       if(!c.active)fail('Choose an active class for every student.');
-      const identity=studentIdentity(name,c.id);if(seen.has(identity))continue;
-      const out=mutation(staged,'saveStudent',{student:{name,classId:c.id}},ctx);
+      const matchKey=studentIdentity(sourceName||name,c.id);
+      if(item.allowNamesake){
+        if(existingKeys.has(matchKey))continue;
+      } else {
+        if(seen.has(matchKey))continue;
+      }
+      const subjectGroups=normalizeSubjectGroups(item.subjectGroups);
+      const out=mutation(staged,'saveStudent',{student:{name,...(sourceName?{sourceName}:{}),...(subjectGroups?{subjectGroups}:{}),classId:c.id}},ctx);
       Object.assign(changes,out.changes);
       for(const [path,value]of Object.entries(out.changes)){const [section,id]=path.split('/');staged[section][id]=value;}
-      seen.add(identity);
+      seen.add(matchKey);
     }
     result='reload';
+  } else if(action==='importJournal') {
+    const rawStudents=Array.isArray(f.students)?f.students:[];
+    if(!rawStudents.length||rawStudents.length>100)fail('Import 1–100 students per journal file.');
+    const staged={...db,timetable:{...db.timetable},students:{...db.students},classStudents:{...db.classStudents}};
+    const requestedClassId=text(f.classId,'class ID',80);
+    let targetClass=staged.timetable?.[key(requestedClassId)];
+    let createdClass=false;
+    if(!targetClass){
+      if(f.createClassIfMissing===false)fail('Class no longer exists. Refresh your records.');
+      const slot=findFreeMeetingSlot(staged.timetable);
+      const clsName=text(f.className||requestedClassId,'class name',120);
+      const clsSubject=text(f.subject||'English','subject',120);
+      const clsOut=mutation(staged,'saveClass',{class:{requestedId:requestedClassId,name:clsName,subject:clsSubject,...slot}},ctx);
+      Object.assign(changes,clsOut.changes);
+      targetClass=clsOut.result;
+      staged.timetable[key(targetClass.id)]=targetClass;
+      createdClass=true;
+    } else if(!targetClass.active){
+      fail('Destination class is archived. Restore it from Settings first.');
+    }
+    const existingKeys=new Set();
+    for(const s of [...values(db.students),...values(db.archivedStudents)]){
+      if(s.officialGroupId!==targetClass.id)continue;
+      if(s.sourceName)existingKeys.add(studentIdentity(s.sourceName,targetClass.id));
+      existingKeys.add(studentIdentity(s.name,targetClass.id));
+    }
+    const groupNum=f.group===1||f.group===2?f.group:null;
+    const subjId=f.subjectId?String(f.subjectId).trim().toLowerCase().replace(/[^a-z0-9-]+/g,'-').replace(/^-+|-+$/g,''):'';
+    const subjectGroups=groupNum&&subjId?{[subjId]:groupNum}:null;
+    let count=0,skipped=0;
+    const seen=new Set(existingKeys);
+    for(const item of rawStudents){
+      const name=text(item.name??item.displayName,'student name',150);
+      const sourceName=text(item.sourceName??name,'original student name',150);
+      if(/[\r\n\t]/.test(name)||/[\r\n\t]/.test(sourceName))fail('Student names must use one line.');
+      const matchKey=studentIdentity(sourceName,targetClass.id);
+      if(f.confirmRepeatedNames){
+        if(existingKeys.has(matchKey)){skipped++;continue;}
+      } else {
+        if(seen.has(matchKey)){skipped++;continue;}
+      }
+      const out=mutation(staged,'saveStudent',{student:{name,sourceName,...(subjectGroups?{subjectGroups}:{}),classId:targetClass.id}},ctx);
+      Object.assign(changes,out.changes);
+      for(const [path,value]of Object.entries(out.changes)){const [section,id]=path.split('/');staged[section][id]=value;}
+      seen.add(matchKey);
+      count++;
+    }
+    result={createdClass,classId:targetClass.id,className:targetClass.name,count,skipped};
   } else if(action==='saveStudent') {
     const i=f.student || {},old=i.id?must(db.students?.[key(i.id)],'Student no longer exists.'):null;
     const group=old?.officialGroupId || i.classId,c=getClass(group);
     if(!c.active || (old&&i.classId&&i.classId!==group)) fail('Official group cannot be changed.');
     const id=old?.id || 'ST-'+group.replace(/[^a-zA-Z0-9_-]/g,'-')+'-'+uuid().replaceAll('-','').slice(0,8);
     if(!old&&(db.students?.[key(id)]||db.archivedStudents?.[key(id)])) fail('Student ID already exists. Try again.');
-    const student=put('students',key(id),{id,name:text(i.name,'student name'),officialGroupId:group,classKey:key(group),...stamp(old)});
+    const resolvedSourceName=old?.sourceName
+      ? old.sourceName
+      : (i.sourceName!==undefined&&i.sourceName!==null&&String(i.sourceName).trim()!=='' ? text(i.sourceName,'original student name',150) : '');
+    const resolvedSubjectGroups=i.subjectGroups!==undefined
+      ? normalizeSubjectGroups(i.subjectGroups)
+      : normalizeSubjectGroups(old?.subjectGroups);
+    const student=put('students',key(id),{id,name:text(i.name,'student name',150),...(resolvedSourceName?{sourceName:resolvedSourceName}:{}),...(resolvedSubjectGroups?{subjectGroups:resolvedSubjectGroups}:{}),officialGroupId:group,classKey:key(group),...stamp(old)});
     let e=null;
     if(!old){ const eid=uuid();e=put('classStudents',eid,{id:eid,classId:group,classKey:key(group),studentId:id,studentKey:key(id),joinedOn:today,leftOn:'',active:true,...stamp(null)}); }
     result={student,enrollment:e};
@@ -106,11 +302,10 @@ export function mutation(db,action,f,ctx) {
     const info=action==='editLog'?{className:text(i.className,'class name'),subject:text(i.subject,'subject'),start:time(i.start),end:time(i.end),room:text(i.room,'room',120,false)}:
       old?{className:old.className,subject:old.subject,start:old.start,end:old.end,room:old.room}:{className:c.name,subject:c.subject,start:m.start,end:m.end,room:m.room};
     if(info.start>=info.end) fail('End time must be after start time.');
-    if(!['Done','Skipped','Late','Cancelled'].includes(i.lessonStatus||'Done')) fail('Invalid lesson status.');
     const rating=i.rating==null||i.rating===''?0:Number(i.rating);
     if(!Number.isInteger(rating)||rating<0||rating>5) fail('Invalid class rating.');
     result=put('lessonLogs',id,{classId:c.id,classKey:key(c.id),date,...info,notes:text(i.notes,'notes',5000,false),rating,
-      lessonType:text(i.lessonType||'Lesson','lesson type',60),lessonStatus:i.lessonStatus||'Done',unit:text(i.unit??old?.unit,'unit',120,false),lessonTitle:text(i.lessonTitle??old?.lessonTitle,'lesson title',200,false),nextClassNotes:text(i.nextClassNotes??old?.nextClassNotes,'next class notes',2000,false),...stamp(old)});
+      lessonType:text(i.lessonType||'Lesson','lesson type',60),lessonStatus:text(i.lessonStatus||'Done','lesson status',40),unit:text(i.unit??old?.unit,'unit',120,false),lessonTitle:text(i.lessonTitle??old?.lessonTitle,'lesson title',200,false),nextClassNotes:text(i.nextClassNotes??old?.nextClassNotes,'next class notes',2000,false),...stamp(old)});
   } else if(action==='saveChecklist') {
     const i=f.checklist || {},date=dateValue(i.date),c=getClass(i.classId),id=meetingKey(c.id,date),old=db.attendanceChecklists?.[id];
     if(String(i.revision||'')!==String(old?.revision||'')) fail('Checklist changed on another device. Refresh before saving.');
@@ -123,7 +318,17 @@ export function mutation(db,action,f,ctx) {
       if(!['present','absent','late','excused'].includes(r.attendance)||![-1,0,1].includes(r.participation)||(['absent','excused'].includes(r.attendance)&&r.participation!==0)) fail('Invalid attendance or participation.');
       records[sk]={studentId:s.id,studentName:s.name,attendance:r.attendance,participation:r.participation,note:text(r.note,'student note',300,false)};
     }
-    if(values(db.classStudents).some(e=>e.classId===c.id&&enrolledOn(e,date)&&db.students?.[key(e.studentId)]&&!records[key(e.studentId)])) fail('The roster changed. Refresh before saving.');
+    const subgroupMatch=(s,sub)=>{
+      const map=s?.subjectGroups||s?.groups;
+      return map&&typeof map==='object'&&Object.values(map).some(v=>Number(v)===sub);
+    };
+    const classSubgroup=c.subgroup===1||c.subgroup===2?c.subgroup:null;
+    const datedEnrolled=values(db.classStudents).filter(e=>e.classId===c.id&&enrolledOn(e,date)&&db.students?.[key(e.studentId)]);
+    const hasSubgroupStudents=Boolean(classSubgroup&&datedEnrolled.some(e=>subgroupMatch(db.students[key(e.studentId)],classSubgroup)));
+    if(datedEnrolled.some(e=>{
+      if(hasSubgroupStudents&&!subgroupMatch(db.students[key(e.studentId)],classSubgroup))return false;
+      return !records[key(e.studentId)];
+    })) fail('The roster changed. Refresh before saving.');
     const day=(new Date(date+'T12:00:00Z').getUTCDay()+6)%7+1,m=c.meetings?.[day]||c;
     const payload=put('attendanceChecklists',id,{schemaVersion:1,classId:c.id,classKey:key(c.id),lessonDate:date,date,records,...stamp(old),classInfo:old?.classInfo||{id:c.id,name:c.name,subject:c.subject,start:m.start,end:m.end,room:m.room}});
     result={classId:c.id,date,revision:payload.revision,updatedAt:payload.updatedAt,recordCount:i.records.length,storage:'firebase-v1',checklist:{...payload,records:values(records)}};
@@ -152,6 +357,156 @@ export function mutation(db,action,f,ctx) {
     if(db.lessonLogs?.[id]) fail('A lesson already exists on this date.');
     const {archiveReason,archivedAt,...log}=old;
     put('lessonLogs',id,{...log,...stamp(old)});put('archivedLessonLogs',id,null);result='reload';
+  } else if(action==='saveGradingSettings') {
+    const i = f.settings || {}, old = db.gradingSettings?.current || null;
+    const p = normalizePolicy(i);
+    const currentTerm = Number(i.currentTerm ?? old?.currentTerm ?? 1);
+    if (!Number.isInteger(currentTerm) || currentTerm < 1 || currentTerm > p.termsCount) fail('Invalid current term.');
+    const academicYear = text(i.academicYear ?? old?.academicYear ?? '2026-2027', 'academic year', 20);
+    const schoolName = text(i.schoolName ?? old?.schoolName ?? '', 'school name', 150, false);
+    const teacherName = text(i.teacherName ?? old?.teacherName ?? '', 'teacher name', 150, false);
+    const classOverrides = {};
+    for (const [ck, ov] of Object.entries(i.classOverrides ?? old?.classOverrides ?? {})) {
+      if (!ov || typeof ov !== 'object') continue;
+      const mode = ov.mode === 'flexible' ? 'flexible' : 'termbook';
+      const foMax = Number(ov.foMax ?? p.foMax);
+      const sorTotalMax = Number(ov.sorTotalMax ?? p.sorTotalMax);
+      const sochTotalMax = Number(ov.sochTotalMax ?? p.sochTotalMax);
+      if (!Number.isFinite(foMax) || foMax < 0 || foMax > 100 || !Number.isFinite(sorTotalMax) || sorTotalMax <= 0 || sorTotalMax > 200 || !Number.isFinite(sochTotalMax) || sochTotalMax <= 0 || sochTotalMax > 200) fail('Invalid class grading override.');
+      classOverrides[ck] = { mode, foMax, sorTotalMax, sochTotalMax };
+    }
+    const bell = normalizeBellSchedule({
+      dayStart: i.dayStart ?? old?.dayStart,
+      afternoonStart: i.afternoonStart ?? old?.afternoonStart,
+      periodMinutes: i.periodMinutes ?? old?.periodMinutes,
+      breakMinutes: i.breakMinutes ?? old?.breakMinutes,
+      periodsPerShift: i.periodsPerShift ?? old?.periodsPerShift,
+    });
+    const payload = {
+      mode: p.mode, termsCount: p.termsCount, currentTerm, academicYear, schoolName, teacherName,
+      foMax: p.foMax, sorTotalMax: p.sorTotalMax, sochTotalMax: p.sochTotalMax,
+      partsMin: p.partsMin, partsMax: p.partsMax,
+      gradeCutoffs: { '5': p.gradeCutoffs[5], '4': p.gradeCutoffs[4], '3': p.gradeCutoffs[3] },
+      ...bell,
+      ...(Object.keys(classOverrides).length ? { classOverrides } : {}),
+      ...stamp(old),
+    };
+    result = put('gradingSettings', 'current', payload);
+  } else if(action==='saveAssessment') {
+    const i = f.assessment || {}, c = getClass(i.classId);
+    const settings = normalizePolicy(db.gradingSettings?.current || DEFAULT_GRADING_POLICY);
+    const override = db.gradingSettings?.current?.classOverrides?.[key(c.id)];
+    const effectiveMode = override?.mode || settings.mode;
+    const id = i.id ? text(i.id, 'assessment ID', 128) : 'AS-' + uuid().replaceAll('-', '').slice(0, 12);
+    const ak = key(id);
+    const old = db.assessments?.[ak] || null;
+    if (i.id && !old) fail('Assessment no longer exists.');
+    if (!old && !c.active) fail('Cannot create an assessment for an archived class.');
+    const term = Number(i.term ?? old?.term ?? db.gradingSettings?.current?.currentTerm ?? 1);
+    if (!Number.isInteger(term) || term < 1 || term > settings.termsCount) fail('Invalid term.');
+    const type = text(i.type || old?.type || 'СОР', 'assessment type', 40);
+    if (effectiveMode === 'termbook' && !['СОР', 'СОЧ'].includes(type)) fail('Termbook mode uses СОР or СОЧ assessments.');
+    const name = text(i.name, 'assessment name', 120);
+    const date = i.date ? dateValue(i.date) : '';
+    const academicYear = text(i.academicYear || old?.academicYear || db.gradingSettings?.current?.academicYear || '2026-2027', 'academic year', 20);
+    const rawParts = Array.isArray(i.parts) ? i.parts : [];
+    const minParts = effectiveMode === 'termbook' ? settings.partsMin : 1;
+    const maxParts = settings.partsMax;
+    if (rawParts.length < minParts || rawParts.length > maxParts) fail(`Use ${minParts}–${maxParts} assessment parts.`);
+    const partsObj = {};
+    rawParts.forEach((p, idx) => {
+      const max = Number(p.max);
+      if (!Number.isFinite(max) || max <= 0 || max > 200) fail('Each part maximum must be between 0 and 200.');
+      partsObj[String(idx)] = {
+        id: text(p.id || `part_${idx + 1}`, 'part ID', 64),
+        name: text(p.name || `Part ${idx + 1}`, 'part name', 80),
+        skill: text(p.skill ?? '', 'skill', 80, false),
+        max,
+      };
+    });
+    // Ensure existing saved scores still fit within updated part maxima.
+    const existingMarks = old?.marks || {};
+    for (const entry of values(existingMarks)) {
+      for (const [idxStr, val] of Object.entries(entry?.scores || {})) {
+        const part = partsObj[idxStr];
+        if (!part || !isNumericScore(val, part.max)) fail('Existing student marks exceed the updated part layout.');
+      }
+    }
+    const payload = {
+      id, classId: c.id, classKey: key(c.id), academicYear, term, type, name, date,
+      parts: partsObj, ...(Object.keys(existingMarks).length ? { marks: existingMarks } : {}),
+      active: true, ...stamp(old),
+    };
+    put('assessments', ak, payload);
+    result = unpackAssessment(payload);
+  } else if(action==='saveAssessmentRow') {
+    const id = text(f.assessmentId, 'assessment ID', 128), ak = key(id);
+    const old = must(db.assessments?.[ak], 'Assessment no longer exists.');
+    if (f.expectedRevision !== undefined && (old.revision || 0) !== f.expectedRevision) fail('Assessment changed on another device. Refresh before saving.');
+    const sk = key(f.studentId);
+    const student = db.students?.[sk] || db.archivedStudents?.[sk];
+    if (!student) fail('Student no longer exists.');
+    const parts = Object.entries(old.parts || {}).sort((a, b) => Number(a[0]) - Number(b[0])).map(([, p]) => p);
+    const incoming = Array.isArray(f.scores) ? f.scores : [];
+    if (incoming.length > parts.length) fail('Too many part marks.');
+    const scoresObj = {};
+    incoming.forEach((v, idx) => {
+      if (v === null || v === '' || v === undefined) return;
+      const num = Number(v);
+      if (!isNumericScore(num, Number(parts[idx].max))) fail(`Mark for ${parts[idx].name} must be between 0 and ${parts[idx].max}.`);
+      scoresObj[String(idx)] = num;
+    });
+    const nextMarks = { ...(old.marks || {}) };
+    if (Object.keys(scoresObj).length) nextMarks[sk] = { studentId: student.id, scores: scoresObj };
+    else delete nextMarks[sk];
+    const { marks: _drop, ...rest } = old;
+    const payload = { ...rest, ...(Object.keys(nextMarks).length ? { marks: nextMarks } : {}), ...stamp(old) };
+    put('assessments', ak, payload);
+    result = { assessment: unpackAssessment(payload), revision: payload.revision, updatedAt: payload.updatedAt };
+  } else if(action==='saveFormativeMark') {
+    const c = getClass(f.classId);
+    const settings = normalizePolicy(db.gradingSettings?.current || DEFAULT_GRADING_POLICY);
+    const override = db.gradingSettings?.current?.classOverrides?.[key(c.id)];
+    const foMax = override?.foMax ?? settings.foMax;
+    const academicYear = text(f.academicYear || db.gradingSettings?.current?.academicYear || '2026-2027', 'academic year', 20);
+    const term = Number(f.term ?? db.gradingSettings?.current?.currentTerm ?? 1);
+    if (!Number.isInteger(term) || term < 1 || term > settings.termsCount) fail('Invalid term.');
+    const sk = key(f.studentId);
+    const student = db.students?.[sk] || db.archivedStudents?.[sk];
+    if (!student) fail('Student no longer exists.');
+    const tk = termKey(c.id, academicYear, term);
+    const old = db.termFormative?.[tk] || null;
+    if (f.expectedRevision !== undefined && (old?.revision || 0) !== f.expectedRevision) fail('Formative marks changed elsewhere. Refresh before saving.');
+    const nextRecords = { ...(old?.records || {}) };
+    if (f.score === null || f.score === '' || f.score === undefined) {
+      delete nextRecords[sk];
+    } else {
+      const num = Number(f.score);
+      if (!isNumericScore(num, foMax)) fail(`ФО mark must be between 0 and ${foMax}.`);
+      nextRecords[sk] = { studentId: student.id, score: num };
+    }
+    const payload = {
+      classId: c.id, classKey: key(c.id), academicYear, term,
+      ...(Object.keys(nextRecords).length ? { records: nextRecords } : {}),
+      ...stamp(old),
+    };
+    put('termFormative', tk, payload);
+    result = { ...payload, scores: Object.fromEntries(values(nextRecords).map(r => [r.studentId, r.score])) };
+  } else if(action==='archiveAssessment') {
+    const ak = key(text(f.assessmentId, 'assessment ID', 128));
+    const old = must(db.assessments?.[ak], 'Assessment no longer exists.');
+    if (db.archivedAssessments?.[ak]) fail('Assessment is already archived.');
+    put('archivedAssessments', ak, { ...old, active: false, archiveReason: text(f.reason || 'Archived', 'archive reason', 1000), archivedAt: timestamp, ...stamp(old) });
+    put('assessments', ak, null);
+    result = 'reload';
+  } else if(action==='restoreAssessment') {
+    const ak = key(text(f.assessmentId, 'assessment ID', 128));
+    const old = must(db.archivedAssessments?.[ak], 'Archived assessment no longer exists.');
+    if (db.assessments?.[ak]) fail('An assessment with this ID already exists.');
+    const { archiveReason, archivedAt, ...assessment } = old;
+    put('assessments', ak, { ...assessment, active: true, ...stamp(old) });
+    put('archivedAssessments', ak, null);
+    result = 'reload';
   } else fail('Unknown operation.');
   return {changes,result};
 }

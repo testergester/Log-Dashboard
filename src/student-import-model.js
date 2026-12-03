@@ -34,7 +34,17 @@ export function parseStudentPaste(source){
   return rows.map((row,index)=>({name:row[nameColumn]||'',group:groupColumn<0?'':row[groupColumn]||'',included:true,sourceRow:index+1,parseError:row.length>2?'Too many columns. Use Full name and Group ID.':''}));
 }
 export function planStudentImport(rows,{classes=[],students=[],archivedStudents=[],defaultClassId='',mapping={}}={}){
-  const active=classes.filter(c=>c.active),seen=new Set(students.map(s=>studentIdentity(s.name,s.officialGroupId))),archived=new Set(archivedStudents.map(s=>studentIdentity(s.name,s.officialGroupId)));
+  const active=classes.filter(c=>c.active);
+  const seen=new Set();
+  for(const s of students){
+    if(s.sourceName) seen.add(studentIdentity(s.sourceName,s.officialGroupId));
+    seen.add(studentIdentity(s.name,s.officialGroupId));
+  }
+  const archived=new Set();
+  for(const s of archivedStudents){
+    if(s.sourceName) archived.add(studentIdentity(s.sourceName,s.officialGroupId));
+    archived.add(studentIdentity(s.name,s.officialGroupId));
+  }
   return rows.map(row=>{
     let classId=row.classId;
     if(classId===undefined){
@@ -47,10 +57,10 @@ export function planStudentImport(rows,{classes=[],students=[],archivedStudents=
       }
     }
     const result={...row,classId:classId||'',status:'ready',message:'Ready to add'};
-    const name=row.name.trim(),identity=studentIdentity(name,classId);
+    const name=row.name.trim(),sourceName=(row.sourceName||'').trim(),identity=studentIdentity(sourceName||name,classId);
     if(!row.included)return {...result,status:'excluded',message:'Excluded'};
     if(row.parseError)return {...result,status:'error',message:row.parseError};
-    if(!name||name.length>120||/[\u0000-\u001f]/.test(name))return {...result,status:'error',message:'Enter a name of 1–120 characters on one line.'};
+    if(!name||name.length>150||/[\u0000-\u001f]/.test(name))return {...result,status:'error',message:'Enter a name of 1–150 characters on one line.'};
     if(!active.some(c=>c.id===classId))return {...result,status:'error',message:row.group?'Group not found or ambiguous. Choose its class above.':'Choose a default class or exclude this row.'};
     if(archived.has(identity))return {...result,status:'duplicate',message:'Archived student exists. Restore from Settings.'};
     if(seen.has(identity))return {...result,status:'duplicate',message:'Already listed in this group; skipped.'};

@@ -1,13 +1,18 @@
-import {store, initializeAccess} from './app-access.js';
+import {store, schoolClient, initializeAccess} from './app-access.js';
 import {attachArchives} from './archives.js';
 import {attachTimetableImport} from './timetable-import.js';
 import {attachStudentImport} from './student-import.js';
+import {attachMarkbook} from './markbook-ui.js';
+import {attachGroupsManager} from './groups-ui.js';
+import {attachAdminDashboard} from './admin-ui.js';
 import {lessonEnrollments} from './roster-model.js';
+import {buildBellPeriods} from './grading-rules.js';
 "use strict";
 
 const TZ = "Asia/Tashkent";
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const STANDARD_LESSON_TYPES = ["Lesson", "Quiz", "Exam"];
+const STANDARD_LESSON_TYPES = ["Lesson", "Quiz", "Exam", "СОР", "СОЧ"];
+const STANDARD_LESSON_STATUSES = ["Done", "Skipped", "Late", "Cancelled"];
 const ATTENDANCE_OPTIONS = [["present", "Present"], ["absent", "Absent"], ["late", "Late"], ["excused", "Excused"]];
 const LESSON_DETAIL_FIELDS = ["unit", "lessonTitle", "nextClassNotes"];
 const attends = status => status === "present" || status === "late";
@@ -15,6 +20,17 @@ const attendanceLabel = status => ATTENDANCE_OPTIONS.find(([value]) => value ===
 const $ = (selector) => document.querySelector(selector);
 const state = {
   token: "",
+  mode: "independent",
+  school: null,
+  member: null,
+  gradingSettings: null,
+  assessments: [],
+  archivedAssessments: [],
+  termFormative: [],
+  teachers: [],
+  assignments: [],
+  transfers: [],
+  auditEvents: [],
   ready: false,
   historyAll: false,
   archivedLogs: [],
@@ -122,18 +138,40 @@ function setAccessError(message) {
 
 function updateAccess() {
   const signedIn=Boolean(state.token);
+  const managedTeacher=state.mode==='school-teacher';
+  const schoolAdmin=state.mode==='school-admin';
+  const markbookOpen = typeof markbookUI !== 'undefined' && markbookUI?.isOpen?.();
+  const groupsOpen = typeof groupsUI !== 'undefined' && groupsUI?.isOpen?.();
+  const subpageOpen = Boolean(markbookOpen || groupsOpen);
   $('#access-panel').hidden=signedIn;
-  $('#workspace').hidden=!signedIn||!state.ready;
+  $('#workspace').hidden=!signedIn||!state.ready||subpageOpen;
+  if($('.page-heading')) $('.page-heading').hidden=subpageOpen;
+  if($('#markbook-page')) $('#markbook-page').hidden=!signedIn||!state.ready||!markbookOpen;
+  if($('#groups-page')) $('#groups-page').hidden=!signedIn||!state.ready||!groupsOpen;
   $('#sign-out-button').hidden=!signedIn;
-  $('#add-class-button').disabled=!signedIn||!state.ready;
-  $('#import-timetable-button').disabled=!signedIn||!state.ready;
-  $('#bulk-students-button').disabled=!signedIn||!state.ready;
+  $('#add-class-button').hidden=managedTeacher;
+  $('#import-timetable-button').hidden=managedTeacher;
+  $('#bulk-students-button').hidden=managedTeacher;
+  $('#add-class-button').disabled=!signedIn||!state.ready||managedTeacher;
+  $('#import-timetable-button').disabled=!signedIn||!state.ready||managedTeacher;
+  $('#bulk-students-button').disabled=!signedIn||!state.ready||managedTeacher;
+  if($('#open-groups-button')) $('#open-groups-button').disabled=!signedIn||!state.ready;
+  if($('#open-markbook-button')) $('#open-markbook-button').disabled=!signedIn||!state.ready;
+  if($('#school-admin-button')) $('#school-admin-button').hidden=!signedIn||!state.ready||!schoolAdmin;
   $('#firebase-setup-hint').hidden=store.configured;
   $('#login-button').disabled=!store.configured;
-  $('#connection-state').textContent=signedIn?(store.connected()?'Connected':'Offline · changes unsaved'):store.configured?'Sign in required':'Setup required';
+  const roleTag=schoolAdmin?` · Admin (${state.school?.name||'School'})`:managedTeacher?` · ${state.school?.name||'School'} Teacher`:'';
+  $('#connection-state').textContent=signedIn?((store.connected()?'Connected':'Offline · changes unsaved')+roleTag):store.configured?'Sign in required':'Setup required';
 }
 async function request(action, fields={}) {
   const uid=state.token;
+  if(state.mode==='school-admin'||state.mode==='school-teacher'){
+    if(action==='load') return schoolClient.snapshot();
+    if(action==='saveGradingSettings') return schoolClient.saveSettings(fields.settings||{});
+    const res = await schoolClient.mutate(action, fields);
+    if(uid!==state.token)throw new Error('Account changed; previous request discarded.');
+    return res;
+  }
   if(action==='load') fields.range=state.historyAll?undefined:store.historyRange(state.selectedDate);
   const source={saveClass:['classes',fields.class?.id],archiveClass:['classes',fields.classId],saveStudent:['students',fields.student?.id],archiveStudent:['students',fields.studentId]};
   if(source[action]){const [list,id]=source[action];fields.expectedRevision=state[list].find(x=>x.id===id)?.revision || 0;}
@@ -189,6 +227,38 @@ let loadSequence=0;
 async function loadData() {
   const sequence=++loadSequence;
   const uid=state.token;
+  const user=store.currentUser();
+  let wantsSchool=schoolClient.getPreferredMode()==='school';
+  if(!wantsSchool && user?.getIdTokenResult){
+    try{
+      const tok=await user.getIdTokenResult();
+      if(tok?.claims?.role==='teacher'&&tok?.claims?.schoolId) wantsSchool=true;
+    }catch{/* fall back to independent */}
+  }
+  if(wantsSchool){
+    const info=await schoolClient.me();
+    if(uid!==state.token||sequence!==loadSequence)return;
+    if(!info.school){
+      const regDlg=$('#school-register-dialog');
+      if(regDlg&&!regDlg.open){
+        const form=$('#school-register-form');
+        if(form.elements.teacherName && !form.elements.teacherName.value) form.elements.teacherName.value=info.identity?.name||'';
+        regDlg.showModal();
+      }
+      return;
+    }
+    if(info.member?.mustChangePassword){
+      const pwDlg=$('#password-activate-dialog');
+      if(pwDlg&&!pwDlg.open) pwDlg.showModal();
+      return;
+    }
+    state.mode=info.member?.role==='headteacher'?'school-admin':'school-teacher';
+    const data=await schoolClient.snapshot();
+    if(uid!==state.token||sequence!==loadSequence)return;
+    applyDashboardData(data);
+    return;
+  }
+  state.mode='independent';
   const data = await request("load", {token: uid});
   if(uid!==state.token||sequence!==loadSequence)return;
   applyDashboardData(data);
@@ -218,6 +288,17 @@ function applyDashboardData(data) {
   state.enrollments = hasStudentData ? data.enrollments : [];
   state.checklists = hasStudentData ? data.checklists : [];
   state.studentRecords = hasStudentData ? data.studentRecords : [];
+  state.gradingSettings = data.gradingSettings || null;
+  state.assessments = Array.isArray(data.assessments) ? data.assessments : [];
+  state.archivedAssessments = Array.isArray(data.archivedAssessments) ? data.archivedAssessments : [];
+  state.termFormative = Array.isArray(data.termFormative) ? data.termFormative : [];
+  state.school = data.school || null;
+  state.member = data.member || null;
+  state.teachers = Array.isArray(data.teachers) ? data.teachers : [];
+  state.assignments = Array.isArray(data.assignments) ? data.assignments : [];
+  state.transfers = Array.isArray(data.transfers) ? data.transfers : [];
+  state.auditEvents = Array.isArray(data.auditEvents) ? data.auditEvents : [];
+  if (data.mode) state.mode = data.mode;
   state.studentsReady = hasStudentData;
   state.meetingScheduleReady = data.meetingScheduleVersion === 1;
   state.studentArchiveReady = data.studentArchiveVersion === 1;
@@ -282,10 +363,19 @@ function statusFor(item, date) {
   return [item.archived ? "Archived" : now >= minutes(item.end) ? "Finished" : "Scheduled", ""];
 }
 
+const ACTIVITY_LABELS = { regular: '', eca: 'ECA', master_class: 'Master class', fakultativ: 'Fakultativ' };
+function activityBadge(type) {
+  const label = ACTIVITY_LABELS[type];
+  if (!label) return null;
+  const span = document.createElement('span');
+  span.className = `activity-badge is-${type}`;
+  span.textContent = label;
+  return span;
+}
 function classCard(item, date, hue) {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "schedule-card";
+  button.className = "schedule-card" + (item.activityType && item.activityType !== "regular" ? " is-activity-" + item.activityType : "");
   button.style.setProperty("--group-hue", hue || "210");
   const selected = state.selectedClassId === item.id && state.selectedDate === date;
   button.classList.toggle("is-selected", selected);
@@ -300,6 +390,8 @@ function classCard(item, date, hue) {
   main.className = "schedule-main";
   const name = document.createElement("strong");
   name.textContent = item.name;
+  const badge = activityBadge(item.activityType);
+  if (badge) name.append(" ", badge);
   const detail = document.createElement("span");
   detail.textContent = [item.subject, item.room && "Room " + item.room].filter(Boolean).join(" · ");
   main.append(name, detail);
@@ -351,23 +443,67 @@ function filteredLessons(date) {
   return lessonsOn(date).filter(item => !state.groupFilter || item.id === state.groupFilter);
 }
 
-// Keep the school periods even when no lesson is assigned to a slot.
+function isMultiSlotActivity(item) {
+  if (item.activityType === 'eca' || item.activityType === 'master_class') return true;
+  const label = `${item.name || ''} ${item.subject || ''}`.toLowerCase();
+  return /\beca\b|extra[\s-]?curricular|master[\s-]?class|\bmc\b/.test(label);
+}
+
+function coveredBellSlots(item, bellSlots) {
+  const s = minutes(item.start);
+  const e = minutes(item.end);
+  return bellSlots.filter(p => s <= minutes(p.start) && e >= minutes(p.end));
+}
+
+function lessonsInSlot(lessons, period) {
+  const pStart = minutes(period.start);
+  const pEnd = minutes(period.end);
+  return lessons.filter(item => {
+    if (item.start === period.start && item.end === period.end) return true;
+    if (period.number && isMultiSlotActivity(item)) {
+      return minutes(item.start) <= pStart && minutes(item.end) >= pEnd;
+    }
+    return false;
+  });
+}
+
+// Keep the school lessons even when no lesson is assigned to a slot.
 function schoolPeriods(dates) {
-  const clock = value => String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
-  const periods = new Map(Array.from({length: 6}, (_, index) => {
-    const start = clock(480 + index * 50), end = clock(525 + index * 50);
-    return [start + "|" + end, {start, end, number: index + 1}];
-  }));
-  // Preserve exceptional or historical meeting times instead of hiding them.
+  const { schedule, morning, afternoon } = buildBellPeriods(state.gradingSettings || {});
+  const noteText = `${schedule.dayStart} start · ${schedule.periodMinutes} min lessons · ${schedule.breakMinutes} min breaks`;
+  const dayNote = document.querySelector('.school-day-note');
+  if (dayNote) dayNote.textContent = `${schedule.periodMinutes} min lessons · ${schedule.breakMinutes} min breaks`;
+  const weekNote = document.querySelector('.week-preview-heading p');
+  if (weekNote) weekNote.textContent = noteText;
+  const allBellSlots = [...morning, ...afternoon];
+  const periods = new Map(morning.map(p => [p.start + "|" + p.end, {start: p.start, end: p.end, number: p.number, shift: 'morning'}]));
+  // Preserve afternoon shift or exceptional/historical meeting times instead of hiding them.
   dates.forEach(date => lessonsOn(date).forEach(item => {
     const key = item.start + "|" + item.end;
-    if (!periods.has(key)) periods.set(key, {start: item.start, end: item.end, number: null});
+    if (periods.has(key)) return;
+    const exactAfternoon = afternoon.find(p => p.start === item.start && p.end === item.end);
+    if (exactAfternoon) {
+      periods.set(key, {start: exactAfternoon.start, end: exactAfternoon.end, number: exactAfternoon.number, shift: 'afternoon'});
+      return;
+    }
+    if (isMultiSlotActivity(item)) {
+      const covered = coveredBellSlots(item, allBellSlots);
+      if (covered.length) {
+        covered.forEach(p => {
+          const pk = p.start + "|" + p.end;
+          if (!periods.has(pk)) periods.set(pk, {start: p.start, end: p.end, number: p.number, shift: p.shift});
+        });
+        return;
+      }
+    }
+    periods.set(key, {start: item.start, end: item.end, number: null, shift: null});
   }));
   return [...periods.values()].sort((a, b) => minutes(a.start) - minutes(b.start) || minutes(a.end) - minutes(b.end));
 }
 
 function periodLabel(period) {
-  return period.number ? "Period " + period.number : "Other time";
+  if (!period.number) return "Other";
+  return period.shift === 'afternoon' ? "2nd shift · Lesson " + period.number : "Lesson " + period.number;
 }
 
 function renderSchedule() {
@@ -385,7 +521,7 @@ function renderSchedule() {
     const heading = document.createElement("h3");
     heading.textContent = periodLabel(period) + " · " + period.start + "–" + period.end;
     slot.append(heading);
-    const items = lessons.filter(item => item.start === period.start && item.end === period.end);
+    const items = lessonsInSlot(lessons, period);
     items.forEach(item => slot.append(classCard(item, date, groupHues.get(String(item.id)))));
     if (!items.length) {
       const empty = document.createElement("p");
@@ -444,7 +580,7 @@ function renderWeekGrid(container, dates) {
   const headerRow = document.createElement("div");
   headerRow.className = "week-grid-row";
   headerRow.setAttribute("role", "row");
-  const startHeading = weekGridHeading("Period / time", "time-heading start-heading");
+  const startHeading = weekGridHeading("Lesson / time", "time-heading start-heading");
   headerRow.append(startHeading);
   const today = todayInTashkent();
   dates.forEach(date => {
@@ -467,7 +603,7 @@ function renderWeekGrid(container, dates) {
     start.append(time);
     row.append(start);
     dates.forEach((date, dayIndex) => {
-      const items = filteredLessons(date).filter(item => item.start === period.start && item.end === period.end)
+      const items = lessonsInSlot(filteredLessons(date), period)
         .sort((left, right) => String(left.name).localeCompare(String(right.name)));
       const cell = document.createElement("div");
       cell.className = "week-grid-cell";
@@ -575,7 +711,7 @@ function saveDraft() {
   const notes = readLessonNotes();
   const rating = document.querySelector('input[name="rating"]:checked')?.value || "";
   const lessonType = lessonTypeValue();
-  const lessonStatus = document.querySelector('input[name="lesson-record-status"]:checked')?.value || "Done";
+  const lessonStatus = lessonStatusValue();
   const saved = logFor(state.selectedClassId, state.selectedDate);
   const details = readLessonDetails();
   if (state.savingLessonKey === draftKey() || notes !== (saved?.notes || "") || rating !== String(saved?.rating || "") ||
@@ -601,11 +737,21 @@ function showCustomLessonType(show) {
   $("#custom-lesson-type-wrap").hidden = !show;
 }
 
+function lessonStatusValue() {
+  const selected = document.querySelector('input[name="lesson-record-status"]:checked')?.value || "Done";
+  return selected === "__custom" ? ($("#custom-lesson-status")?.value || "") : selected;
+}
+
+function showCustomLessonStatus(show) {
+  const wrap = $("#custom-lesson-status-wrap");
+  if (wrap) wrap.hidden = !show;
+}
+
 function renderLesson() {
   const item = lessonsOn(state.selectedDate).find(value => value.id === state.selectedClassId);
   $("#lesson-empty").hidden = Boolean(item);
   $("#lesson-form").hidden = !item;
-  $("#edit-class-button").hidden = !item || item.archived;
+  $("#edit-class-button").hidden = !item || item.archived || state.mode === "school-teacher";
   if (!item) {
     $("#lesson-title").textContent = "Select a class";
     return;
@@ -626,9 +772,12 @@ function renderLesson() {
   $("#custom-lesson-type").value = standardType ? "" : lessonType;
   showCustomLessonType(!standardType);
   const lessonStatus = draft ? draft.lessonStatus : saved?.lessonStatus || "Done";
+  const standardStatus = STANDARD_LESSON_STATUSES.includes(lessonStatus);
   document.querySelectorAll('input[name="lesson-record-status"]').forEach(input => {
-    input.checked = input.value === lessonStatus;
+    input.checked = input.value === (standardStatus ? lessonStatus : "__custom");
   });
+  if ($("#custom-lesson-status")) $("#custom-lesson-status").value = standardStatus ? "" : lessonStatus;
+  showCustomLessonStatus(!standardStatus);
   document.querySelectorAll('input[name="rating"]').forEach(input => {
     input.checked = input.value === String(draft ? draft.rating : saved?.rating || "");
   });
@@ -869,8 +1018,8 @@ function renderStudents() {
   renderRosterAudit();
   $("#checklist-form").hidden = !state.studentsReady;
   $(".attendance-toolbar").hidden = !state.studentsReady;
-  $("#add-student-button").hidden = !state.studentsReady || lesson.archived;
-  $('#bulk-class-students-button').hidden=!state.studentsReady||lesson.archived;
+  $("#add-student-button").hidden = !state.studentsReady || lesson.archived || state.mode === "school-teacher";
+  $('#bulk-class-students-button').hidden=!state.studentsReady||lesson.archived||state.mode==="school-teacher";
   $("#student-archive-upgrade-hint").hidden = !state.studentsReady || state.studentArchiveReady;
   if (!state.studentsReady) {
     $("#checklist-summary").textContent = "Student records are not ready yet.";
@@ -1195,6 +1344,9 @@ function render() {
   renderPreviousNotes();
   renderStudents();
   updateTeachingSaveState();
+  if (location.hash === '#markbook' && state.ready && !markbookUI?.isOpen?.()) markbookUI?.open?.();
+  else if (location.hash === '#groups' && state.ready && !groupsUI?.isOpen?.()) groupsUI?.open?.();
+  else { markbookUI?.render?.(); groupsUI?.render?.(); }
 }
 
 function changeDate(date) {
@@ -1220,6 +1372,7 @@ function openClassDialog(item, defaults = {}) {
   if (item) {
     $("#class-name").value = item.name;
     $("#class-subject").value = item.subject;
+    if ($("#class-activity-type")) $("#class-activity-type").value = item.activityType || "regular";
     $("#class-weekday").value = String(item.weekday);
     $("#class-start").value = item.start;
     $("#class-end").value = item.end;
@@ -1370,9 +1523,38 @@ $('#settings-button').addEventListener('click',()=>document.querySelector('#arch
 attachArchives({getData:()=>state,onReload:loadData,onError:handleError});
 attachTimetableImport({getState:()=>state,onReload:async()=>{await loadData();setNotice('Your reviewed timetable has been added.');}});
 attachStudentImport({getState:()=>state,onReload:loadData,onNotice:setNotice,beforeOpen:()=>{if(state.selectedClassId){saveDraft();saveChecklistDraft();}}});
+const markbookUI=attachMarkbook({getState:()=>state,onRequest:(action,fields)=>request(action,{...fields,token:state.token}),onReload:loadData,onNotice:setNotice,onOpenOtherClose:()=>groupsUI?.close?.()});
+const groupsUI=attachGroupsManager({getState:()=>state,onRequest:(action,fields)=>request(action,{...fields,token:state.token}),onReload:loadData,onEditClass:cls=>openClassDialog(cls),onAddClass:()=>openClassDialog(null),onNotice:setNotice,onOpenOtherClose:()=>markbookUI?.close?.()});
+const adminUI=attachAdminDashboard({getState:()=>state,onReload:loadData,onNotice:setNotice});
+$('#school-register-cancel')?.addEventListener('click',()=>{$('#school-register-dialog').close();schoolClient.setPreferredMode('independent');loadData().catch(handleError);});
+$('#school-register-form')?.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const fd=new FormData(e.currentTarget),err=$('#school-register-error');
+  err.hidden=true;
+  try{
+    await schoolClient.registerSchool({city:fd.get('city'),schoolNumber:fd.get('schoolNumber'),name:fd.get('name'),teacherName:fd.get('teacherName'),academicYear:fd.get('academicYear')});
+    $('#school-register-dialog').close();
+    await loadData();
+    setNotice('School registered. Open School Admin to create teacher accounts and assignments.');
+  }catch(error){err.textContent=error.message;err.hidden=false;}
+});
+$('#password-activate-form')?.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const fd=new FormData(e.currentTarget),err=$('#password-activate-error');
+  err.hidden=true;
+  if(fd.get('password')!==fd.get('confirm')){err.textContent='Passwords do not match.';err.hidden=false;return;}
+  try{
+    await schoolClient.activateTeacher(fd.get('password'));
+    $('#password-activate-dialog').close();
+    await loadData();
+    setNotice('Password updated. Welcome to your school workspace.');
+  }catch(error){err.textContent=error.message;err.hidden=false;}
+});
 function resetWorkspace(){
-  loadSequence++;state.token='';state.historyAll=false;state.ready=false;
-  for(const name of ['classes','logs','students','archivedStudents','archivedLogs','enrollments','checklists','studentRecords'])state[name]=[];
+  markbookUI?.close?.();
+  groupsUI?.close?.();
+  loadSequence++;state.token='';state.mode='independent';state.school=null;state.member=null;state.gradingSettings=null;state.historyAll=false;state.ready=false;
+  for(const name of ['classes','logs','students','archivedStudents','archivedLogs','enrollments','checklists','studentRecords','assessments','archivedAssessments','termFormative','teachers','assignments','transfers','auditEvents'])state[name]=[];
   state.drafts.clear();state.checklistDrafts.clear();state.draftBases.clear();state.checklistBases.clear();
   state.selectedClassId='';state.selectedStudentId='';state.rosterAudit=null;state.pending=false;state.savingAll=false;
   state.studentsReady=false;state.meetingScheduleReady=false;state.studentArchiveReady=false;
@@ -1527,6 +1709,7 @@ $("#class-form").addEventListener("submit", async event => {
       ? $("#custom-group-id").value.trim() : undefined,
     name: $("#class-name").value.trim(),
     subject: $("#class-subject").value.trim(),
+    activityType: $("#class-activity-type")?.value || "regular",
     weekday: Number($("#class-weekday").value),
     start: $("#class-start").value,
     end: $("#class-end").value,
@@ -1846,20 +2029,33 @@ $("#custom-lesson-type").addEventListener("input", () => {
   $("#lesson-status").classList.remove("error");
 });
 document.querySelectorAll('input[name="lesson-record-status"]').forEach(input => input.addEventListener("change", () => {
+  showCustomLessonStatus(input.value === "__custom");
+  if (input.value === "__custom") $("#custom-lesson-status")?.focus();
   saveDraft();
   $("#lesson-status").textContent = "Unsaved changes";
   $("#lesson-status").classList.remove("error");
 }));
+$("#custom-lesson-status")?.addEventListener("input", () => {
+  saveDraft();
+  $("#lesson-status").textContent = "Unsaved changes";
+  $("#lesson-status").classList.remove("error");
+});
 
 async function saveCurrentLesson() {
   if (state.pending || !state.selectedClassId) return false;
   const rating = document.querySelector('input[name="rating"]:checked')?.value;
   const lessonType = lessonTypeValue().trim();
-  const lessonStatus = document.querySelector('input[name="lesson-record-status"]:checked')?.value || "Done";
+  const lessonStatus = lessonStatusValue().trim();
   if (!lessonType) {
     $("#lesson-status").textContent = "Enter a custom lesson type before saving.";
     $("#lesson-status").classList.add("error");
     $("#custom-lesson-type").focus();
+    return false;
+  }
+  if (!lessonStatus) {
+    $("#lesson-status").textContent = "Enter a custom lesson status before saving.";
+    $("#lesson-status").classList.add("error");
+    $("#custom-lesson-status")?.focus();
     return false;
   }
   saveDraft();
@@ -1996,7 +2192,7 @@ function updateTeachingSaveState() {
 async function saveAllTeachingRecords() {
   if (state.pending || state.savingAll || !selectedLesson()) return;
   // Validate notes first, so an invalid lesson cannot result in an attendance-only save.
-  if (!lessonTypeValue().trim() || readLessonNotes().length > 5000) {
+  if (!lessonTypeValue().trim() || !lessonStatusValue().trim() || readLessonNotes().length > 5000) {
     await saveCurrentLesson();
     return;
   }

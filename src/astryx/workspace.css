@@ -1,214 +1,1293 @@
-/* Astryx lives on its own entry points. The classic dashboard keeps its styles. */
+/* ==========================================================================
+   TEACHING DESK — REINVENTED STUDIO LAYOUT (Astryx Edition)
+   Architecture:
+     1. Collapsible Dark Left App Sidebar (Hide buttons at top & bottom)
+     2. Top Horizontal Day & Class Cards Timeline Strip (hides empty periods)
+     3. Previous Lesson Notes FIRST right under Class Hero Header
+     4. Full-Width Attendance Roster + Practical Side-by-Side Lesson Studio
+     5. Floating Dark-Glass Command Dock at the bottom
+   ========================================================================== */
+
 :root:has(body.astryx-page) {
-  --navy: var(--color-text-primary, #24242b);
-  --text: var(--color-text-primary, #24242b);
-  --muted: var(--color-text-secondary, #73727d);
-  --line: var(--color-border, #e3e2e8);
-  --page: #f7f7fa;
-  --blue: #6050c8;
-  --blue-dark: #4d3da9;
-  --blue-pale: #eeebfb;
-  --white: var(--color-background-surface, white);
+  --left-w: 248px;
+  --right-w: 384px;
+  --navy: #0f172a;
+  --text: #0f172a;
+  --muted: #64748b;
+  --line: rgba(15, 23, 42, 0.08);
+  --line-strong: rgba(15, 23, 42, 0.15);
+  --page: #f5f6f8;
+  --blue: #4f46e5;
+  --blue-dark: #4338ca;
+  --blue-pale: #eef2ff;
+  --white: #ffffff;
+  --sidebar-bg: #111318;
+  --sidebar-surface: #1b1e26;
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-text: #f1f5f9;
+  --sidebar-muted: #94a3b8;
+  --emerald: #059669;
+  --emerald-bg: #ecfdf5;
+  --rose: #dc2626;
+  --rose-bg: #fef2f2;
+  --violet: #7c3aed;
+  --violet-bg: #f5f3ff;
+  --sky: #0284c7;
+  --sky-bg: #f0f9ff;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 8px 24px -6px rgba(15, 23, 42, 0.07), 0 2px 6px -2px rgba(15, 23, 42, 0.03);
+  --shadow-lg: 0 24px 54px -12px rgba(15, 23, 42, 0.22);
   font-size: 14px;
 }
-.astryx-page {
-  --color-accent: #6050c8;
-  --color-accent-muted: #eeebfb;
-  --color-on-accent: #fff;
-  font-family: var(--font-family-body, system-ui, sans-serif);
-  background: var(--page);
-}
-.astryx-page .astryx-shared-content { display: contents; }
-.astryx-page .astryx-loading { padding: 48px; text-align: center; color: var(--muted); }
-.astryx-page .app-shell { min-height: 100vh; }
-.astryx-page .astryx-topbar { display: block; padding: 0; background: #fff; }
-.astryx-nav-row { display: flex; align-items: center; gap: 32px; padding: 18px 28px; min-height: 78px; }
-.astryx-brand { display: flex; align-items: center; flex-shrink: 0; gap: 12px; color: var(--navy); font-size: 17px; font-weight: 700; text-decoration: none; letter-spacing: -.4px; }
-.astryx-brand small { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; font-weight: 400; letter-spacing: 0; }
-.astryx-mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: #fff; background: #6050c8; box-shadow: 0 3px 8px #6050c81a; }
-.astryx-mark svg { width: 25px; height: 25px; }
-.astryx-navigation, .astryx-utilities { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.astryx-utilities { margin-left: auto; justify-content: flex-end; }
-.astryx-page .connection-state { font-size: 11px; padding-right: 6px; }
-.astryx-page .astryx-navigation [aria-current="page"] { color: #5140b2; background: #f0edfc; }
-.astryx-action-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 28px; border-top: 1px solid #f0eff4; }
-.astryx-breadcrumb { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 11px; letter-spacing: .035em; }
-.astryx-breadcrumb > span { color: #c4c1cd; }
-.astryx-page .topbar-actions { gap: 8px; }
-.astryx-page .main-content, .astryx-page .analysis-main { max-width: 1664px; margin: 0 auto; padding: 32px 28px 48px; }
-.astryx-page .page-heading, .astryx-page .analysis-heading { display: flex; gap: 20px; align-items: center; justify-content: space-between; margin-bottom: 28px; }
-.astryx-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex: 1; min-width: 0; }
-.astryx-edition { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; color: var(--muted); font-size: 10px; letter-spacing: .1em; font-weight: 600; }
-.astryx-edition > span:not([class]) { color: #cbc8d4; }
-.astryx-edition-dot { width: 6px; height: 6px; border-radius: 50%; background: #7967da; }
-.astryx-page .astryx-page-heading h1 { font-size: clamp(25px, 2.7vw, 35px); line-height: 1.2; font-weight: 600; letter-spacing: -1.1px; margin: 0 0 9px; }
-.astryx-page .heading-detail { max-width: 660px; font-size: 13px; line-height: 1.65; color: var(--muted); }
-.astryx-page .astryx-date-card { display: flex; align-items: center; gap: 12px; flex-shrink: 0; background: #fff; border-radius: 12px; padding: 12px 16px; }
-.astryx-date-card > svg { color: #8174bb; }
-.astryx-date-card small, .astryx-date-card strong { display: block; }
-.astryx-date-card small { margin-bottom: 4px; color: var(--muted); font-size: 10px; font-weight: 400; }
-.astryx-date-card strong { font-size: 12px; font-weight: 600; }
-.astryx-page .workspace-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; margin: 0 0 18px; gap: 12px; }
-.astryx-page .class-filters { justify-content: flex-start; flex: 1; }
-.astryx-page .class-filter { padding: 7px 14px; font-size: 12px; border-radius: 8px; }
-.astryx-page .class-filter[aria-pressed="true"] { color: #5140b2; border-color: #d6cff3; background: #eeebfb; }
-.astryx-page .workspace-summary { font-size: 11px; white-space: normal; }
-.astryx-page .button { min-height: 34px; padding: 7px 11px; border-radius: 8px; font-size: 12px; }
-.astryx-page .button-primary { background: #6050c8; box-shadow: none; }
-.astryx-page .button-primary:hover:not(:disabled) { background: #4d3da9; }
-.astryx-page .button-quiet { background: white; }
-.astryx-page .icon-button { border-radius: 8px; width: 34px; height: 34px; }
-.astryx-page input:not([type="checkbox"]):not([type="radio"]), .astryx-page select, .astryx-page textarea { border-color: var(--line); border-radius: 8px; font-size: 13px; }
-.astryx-page input:focus-visible, .astryx-page textarea:focus-visible, .astryx-page button:focus-visible, .astryx-page a:focus-visible, .astryx-page [contenteditable]:focus-visible { outline: 2px solid #8d7cdb; outline-offset: 3px; }
-.astryx-page .teaching-layout { grid-template-columns: 254px minmax(0, 1fr); gap: 20px; }
-.astryx-page .schedule-rail { top: 20px; border-radius: 14px; border-color: var(--line); box-shadow: 0 3px 10px #24203203; }
-.astryx-page .schedule-controls { padding: 16px 14px 12px; gap: 12px; }
-.astryx-page .date-controls { gap: 6px; }
-.astryx-page .view-switch { border-radius: 8px; background: #f0eff5; }
-.astryx-page .view-switch button { min-height: 30px; border-radius: 6px; padding-inline: 9px; }
-.astryx-page .chosen-date { padding-top: 4px; font-size: 13px; }
-.astryx-page .week-strip { padding: 10px 8px; gap: 3px; background: #fff; }
-.astryx-page .week-day { padding: 8px 0; border-radius: 8px; min-height: 50px; }
-.astryx-page .week-day[aria-current="date"] { border-color: #d4ccf4; background: #eeebfb; color: #5140b2; }
-.astryx-page .week-day .day-name { font-size: 10px; }
-.astryx-page .week-day .day-number { font-size: 13px; margin-top: 3px; }
-.astryx-page .schedule-surface .surface-heading { display: flex; padding: 16px 14px 10px; border: 0; }
-.astryx-page .schedule-surface h2 { font-size: 13px; font-weight: 600; }
-.astryx-page .count-chip { background: #f2f1f6; border: 0; padding: 3px 6px; font-size: 10px; }
-.astryx-page .school-day-note { padding-inline: 14px; font-size: 10px; }
-.astryx-page .schedule-list { padding: 0 10px 12px; max-height: calc(100vh - 440px); min-height: 180px; }
-.astryx-page .schedule-card { padding: 11px 10px; border-radius: 9px; background: #faf9fd; border-color: #eceaf2; border-left: 3px solid hsl(var(--group-hue) 45% 60%); }
-.astryx-page .schedule-card:hover { background: #f1eefb; }
-.astryx-page .schedule-card.is-selected { border-color: #b7a9ed; border-left-color: #7560d0; background: #f0ecfc; box-shadow: none; }
-.astryx-page .schedule-card + .schedule-card { margin-top: 8px; }
-.astryx-page .schedule-time { flex-basis: 44px; font-size: 13px; }
-.astryx-page .schedule-time small { font-size: 10px; }
-.astryx-page .schedule-main strong { font-size: 13px; }
-.astryx-page .schedule-main span { margin-top: 2px; font-size: 11px; }
-.astryx-page .day-period-heading { font-size: 10px; letter-spacing: .05em; }
-.astryx-page .surface, .astryx-page .group-view, .astryx-page .analysis-card { border-radius: 14px; border-color: var(--line); box-shadow: 0 3px 10px #24203203; }
-.astryx-page .group-view-heading { justify-content: space-between; padding: 17px 20px; background: #fff; }
-.astryx-page .group-view-heading > div { justify-content: flex-start; gap: 8px 14px; }
-.astryx-page .group-view-heading h2 { font-size: 22px; letter-spacing: -.6px; }
-.astryx-page .group-view-heading p { font-size: 12px; }
-.astryx-page .live-grid { grid-template-columns: minmax(0, 1fr) 302px; }
-.astryx-page .student-panel { border-radius: 0; box-shadow: none; }
-.astryx-page .student-panel-heading { padding: 20px 18px 12px; gap: 12px; }
-.astryx-page .student-panel-heading h2 { font-size: 16px; margin-bottom: 6px; }
-.astryx-page .student-panel-heading p { font-size: 11px; line-height: 1.5; }
-.astryx-page .student-panel-actions { flex-wrap: wrap; gap: 5px; }
-.astryx-page .student-panel-actions .button { min-height: 30px; font-size: 10px; padding: 6px 8px; }
-.astryx-page .checklist-stats { padding: 0 18px 12px; gap: 6px; }
-.astryx-page .checklist-stat { padding: 4px 7px; border-radius: 6px; font-size: 11px; }
-.astryx-page .attendance-toolbar { padding: 12px 18px; gap: 8px; }
-.astryx-page .attendance-toolbar > .button { font-size: 10px; }
-.astryx-page .attendance-search-label input { min-height: 34px !important; padding: 8px 10px !important; font-size: 12px; }
-.astryx-page .attendance-table-scroll { margin: 0 18px 18px; border: 1px solid var(--line); border-radius: 9px; }
-.astryx-page .student-list-head, .astryx-page .student-row { grid-template-columns: minmax(125px, 1.25fr) 112px 110px minmax(95px, 1fr); min-width: 490px; padding: 10px; gap: 8px; }
-.astryx-page .student-list-head { background: #f8f7fb; font-size: 10px; }
-.astryx-page .student-row { min-height: 64px; }
-.astryx-page .student-name-button { font-size: 13px; }
-.astryx-page .student-score { font-size: 10px; margin-top: 4px; }
-.astryx-page .choice-button { border-radius: 5px; min-height: 32px; font-size: 11px; }
-.astryx-page .student-note { font-size: 11px; }
-.astryx-page .student-list-head > span:last-child { display: block; }
-.astryx-page .student-note-wrap { grid-column: auto; }
-.astryx-page .lesson-column { padding: 16px 12px; gap: 14px; background: #fcfbfe; }
-.astryx-page .lesson-surface { padding: 0; border-radius: 0; box-shadow: none; background: transparent; }
-.astryx-page .lesson-heading { padding: 4px 8px 0; }
-.astryx-page .lesson-heading h2 { font-size: 12px; }
-.astryx-page #lesson-form { padding: 14px 8px; }
-.astryx-page .lesson-context strong { font-size: 15px; }
-.astryx-page .record-fieldset { margin-bottom: 15px; }
-.astryx-page .record-fieldset legend, .astryx-page .rating-fieldset legend { font-size: 12px; margin-bottom: 8px; }
-.astryx-page .record-options span { font-size: 11px; border-radius: 6px; min-height: 33px; padding: 6px; }
-.astryx-page .record-options input:checked + span, .astryx-page .rating-options input:checked + span { border-color: #b6a7ed; background: #eeebfb; color: #5140b2; }
-.astryx-page #lesson-notes { min-height: 150px; padding: 12px; border-color: var(--line); border-radius: 8px; font-size: 13px; }
-.astryx-page .lesson-notes-toolbar { margin-bottom: 8px; }
-.astryx-page .previous-records { border-radius: 10px; }
-.astryx-page .previous-records > summary { background: #fff; padding: 12px; }
-.astryx-page .live-savebar { padding: 13px 18px; background: #fff; gap: 12px; }
-.astryx-page .live-savebar span { font-size: 12px; }
-.astryx-page .teaching-empty { min-height: 390px; display: grid; place-items: center; padding: 40px; border: 1px dashed #d6d0e5; background: #ffffffb0; }
-.astryx-page .teaching-empty svg { width: 34px; height: 34px; color: #9687c7; }
-.astryx-page .teaching-empty h2 { font-size: 20px; letter-spacing: -.4px; }
-.astryx-page .teaching-empty p { max-width: 310px; font-size: 13px; line-height: 1.7; }
-.astryx-page .access-panel { max-width: 470px; margin: 58px auto; border-radius: 18px; border-color: var(--line); background: #fff; box-shadow: 0 12px 45px #33235808; }
-.astryx-page .access-content { padding: 38px; }
-.astryx-page .access-content .eyebrow { font-size: 10px; letter-spacing: .12em; }
-.astryx-page .access-content h2 { font-size: 25px; letter-spacing: -.7px; }
-.astryx-page .access-content > p:not(.eyebrow) { font-size: 13px; line-height: 1.7; }
-.astryx-page .access-form .button { min-height: 42px; font-size: 13px; }
-.astryx-page .analysis-filters, .astryx-page .analysis-context { background: #fff; border-color: var(--line); border-radius: 12px; }
-.astryx-page .analysis-card { background: #fff; }
-.astryx-page .analysis-heading .astryx-date-card { display: none; }
-.astryx-page dialog { border-color: var(--line); border-radius: 16px; box-shadow: 0 24px 80px #26203926; }
-.astryx-page dialog::backdrop { background: #211d354a; backdrop-filter: blur(3px); }
 
-@media (max-width: 1250px) {
-  .astryx-nav-row { gap: 18px; flex-wrap: wrap; }
-  .astryx-brand small { display: none; }
-  .astryx-page .teaching-layout { grid-template-columns: 230px minmax(0, 1fr); gap: 16px; }
-  .astryx-page .live-grid { grid-template-columns: minmax(0, 1fr); }
-  .astryx-page .lesson-column { grid-column: 1; grid-row: 2; border-left: 0; border-top: 1px solid var(--line); padding: 16px; display: grid; grid-template-columns: minmax(200px, .8fr) minmax(0, 1.2fr); }
-  .astryx-page #lesson-form { display: block; }
+.astryx-page {
+  --color-accent: #4f46e5;
+  --color-accent-muted: #eef2ff;
+  --color-on-accent: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  background: var(--page);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
 }
-@media (max-width: 850px) {
-  .astryx-nav-row { padding: 16px 20px; gap: 14px; }
-  .astryx-utilities { gap: 5px; }
-  .astryx-utilities .connection-state { flex-basis: 100%; text-align: right; }
-  .astryx-navigation { order: 3; width: 100%; }
-  .astryx-action-row { padding: 12px 20px; }
-  .astryx-breadcrumb { display: none; }
-  .astryx-page .main-content, .astryx-page .analysis-main { padding: 25px 20px 40px; }
-  .astryx-page .astryx-date-card { display: none; }
-  .astryx-page .teaching-layout { grid-template-columns: 210px minmax(0, 1fr); gap: 12px; }
-  .astryx-page .lesson-column { display: block; }
-  .astryx-page .lesson-surface { margin-top: 18px; }
+
+.astryx-page .astryx-shared-content { display: contents; }
+.astryx-page .astryx-loading { padding: 72px 24px; text-align: center; color: var(--muted); }
+.studio-reveal-slot { display: contents; }
+
+/* ── 1. APP SHELL: COLLAPSIBLE LEFT SIDEBAR + FLUID MAIN CANVAS ───────── */
+.astryx-page .app-shell {
+  display: grid;
+  grid-template-columns: var(--left-w) minmax(0, 1fr);
+  min-height: 100vh;
+  transition: grid-template-columns 180ms ease;
 }
+
+.astryx-page .app-shell[data-sidebar-collapsed="true"] {
+  grid-template-columns: 0px minmax(0, 1fr);
+}
+
+.astryx-page .app-shell[data-sidebar-collapsed="true"] .studio-sidebar {
+  overflow: hidden;
+  border-right: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.astryx-page .studio-sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  z-index: 30;
+  display: block;
+  padding: 0;
+  background: var(--sidebar-bg);
+  color: var(--sidebar-text);
+  border-right: 1px solid var(--sidebar-border);
+  border-bottom: 0;
+  overflow-y: auto;
+  transition: opacity 150ms ease;
+}
+
+.studio-sidebar-inner {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 16px 14px 16px;
+  gap: 18px;
+}
+
+.studio-sidebar-top {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--sidebar-border);
+}
+
+.studio-brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.studio-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #ffffff;
+  text-decoration: none;
+  min-width: 0;
+}
+
+.studio-sidebar-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--sidebar-border);
+  background: var(--sidebar-surface);
+  color: #cbd5e1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.studio-sidebar-toggle:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.studio-sidebar-hide-bottom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--sidebar-border);
+  background: var(--sidebar-surface);
+  color: #cbd5e1;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.studio-sidebar-hide-bottom:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+/* Floating Reveal Buttons when Sidebar is Hidden */
+.studio-reveal-btn {
+  position: fixed;
+  left: 14px;
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(17, 19, 24, 0.92);
+  backdrop-filter: blur(12px);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.25);
+  transition: transform 120ms ease, background 140ms ease;
+}
+
+.studio-reveal-btn:hover {
+  background: #1e293b;
+  transform: translateY(-1px);
+}
+
+.studio-reveal-top { top: 14px; }
+.studio-reveal-bottom { bottom: 18px; }
+
+.studio-mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: #ffffff;
+  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 55%, #0ea5e9 100%);
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+  flex-shrink: 0;
+}
+
+.studio-brand-text strong {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.studio-brand-text small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--sidebar-muted);
+}
+
+.astryx-page .studio-sidebar .connection-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #cbd5e1;
+  background: var(--sidebar-surface);
+  border: 1px solid var(--sidebar-border);
+}
+
+.astryx-page .studio-sidebar .connection-state::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
+.studio-nav-section { display: flex; flex-direction: column; gap: 6px; }
+.studio-section-label { padding: 0 8px; font-size: 10px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: #64748b; }
+
+.astryx-page .studio-sidebar .astryx-navigation,
+.astryx-page .studio-sidebar .topbar-actions,
+.astryx-page .studio-sidebar .astryx-utilities {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.astryx-page .studio-sidebar .astryx-button {
+  width: 100%;
+  justify-content: flex-start;
+  border-radius: 9px;
+  min-height: 35px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #cbd5e1;
+  background: transparent;
+}
+.astryx-page .studio-sidebar .astryx-button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: #ffffff; }
+.astryx-page .studio-sidebar .astryx-navigation [aria-current="page"] {
+  background: rgba(99, 102, 241, 0.22);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.35);
+}
+.astryx-page .studio-sidebar #add-class-button { background: #4f46e5; color: #ffffff; font-weight: 600; box-shadow: 0 2px 10px rgba(79, 70, 229, 0.35); }
+.astryx-page .studio-sidebar #add-class-button:hover:not(:disabled) { background: #6366f1; }
+.astryx-page .studio-sidebar #import-timetable-button { background: var(--sidebar-surface); color: #e2e8f0; border: 1px solid var(--sidebar-border); }
+
+.astryx-page .studio-sidebar .class-filters { display: flex; flex-direction: column; align-items: stretch; gap: 3px; max-height: 220px; overflow-y: auto; }
+.astryx-page .studio-sidebar .class-filter {
+  width: 100%;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: background 120ms ease, color 120ms ease;
+}
+.astryx-page .studio-sidebar .class-filter::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: hsl(var(--group-hue, 235) 75% 65%);
+  flex-shrink: 0;
+}
+.astryx-page .studio-sidebar .class-filter:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); color: #ffffff; }
+.astryx-page .studio-sidebar .class-filter[aria-pressed="true"] { background: var(--sidebar-surface); border-color: rgba(129, 140, 248, 0.4); color: #ffffff; font-weight: 600; }
+
+.studio-sidebar-footer {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--sidebar-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.studio-shortcuts { display: flex; align-items: center; gap: 12px; padding: 4px 8px 0; font-size: 11px; color: #64748b; }
+.studio-shortcuts kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  margin-right: 4px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: #cbd5e1;
+  background: var(--sidebar-surface);
+  border: 1px solid var(--sidebar-border);
+}
+
+/* ── MAIN CANVAS ───────────────────────────────────────────────────────── */
+.astryx-page .main-content,
+.astryx-page .analysis-main {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 20px 28px 116px;
+  min-width: 0;
+}
+
+.astryx-page .app-shell[data-sidebar-collapsed="true"] .main-content,
+.astryx-page .app-shell[data-sidebar-collapsed="true"] .analysis-main {
+  padding-top: 56px;
+}
+
+.astryx-page:not(.analysis-page) .page-heading { display: none; }
+
+.astryx-page .workspace-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.astryx-page .workspace-summary { font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ── 2. HORIZONTAL DAY & CLASS TIMELINE STRIP ─────────────────────────── */
+.astryx-page .teaching-layout { display: flex; flex-direction: column; gap: 16px; }
+
+.astryx-page .schedule-rail {
+  position: static;
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "controls strip"
+    "classes classes";
+  align-items: center;
+}
+
+.astryx-page .schedule-controls {
+  grid-area: controls;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  background: #fafbfc;
+}
+.astryx-page .date-controls { display: inline-flex; align-items: center; gap: 5px; width: auto; flex: 0 0 auto; }
+.astryx-page .today-button { flex: 0 0 auto; padding-inline: 14px; }
+.astryx-page .view-switch { display: inline-flex; padding: 3px; border-radius: 9px; background: #e2e8f0; }
+.astryx-page .view-switch button { min-height: 28px; border-radius: 7px; padding-inline: 11px; font-size: 12px; font-weight: 600; color: #475569; }
+.astryx-page .view-switch button[aria-pressed="true"] { background: #ffffff; color: var(--navy); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
+.astryx-page .chosen-date { font-size: 12.5px; font-weight: 700; color: var(--navy); padding: 0 4px; }
+
+.astryx-page .week-strip {
+  grid-area: strip;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: #ffffff;
+}
+.astryx-page .week-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 4px;
+  min-height: 52px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: #f8fafc;
+  transition: all 140ms ease;
+}
+.astryx-page .week-day:hover { background: #eef2ff; border-color: #c7d2fe; }
+.astryx-page .week-day[aria-current="date"] { background: var(--blue); border-color: var(--blue); color: #ffffff; box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28); }
+.astryx-page .week-day[aria-current="date"] .day-name,
+.astryx-page .week-day[aria-current="date"] .day-count { color: rgba(255, 255, 255, 0.85); }
+.astryx-page .week-day .day-name { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.astryx-page .week-day .day-number { font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.astryx-page .week-day .day-count { font-size: 9.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.astryx-page #schedule-view { grid-area: classes; display: block; }
+.astryx-page .schedule-surface { border: 0; border-radius: 0; box-shadow: none; background: #ffffff; }
+.astryx-page .schedule-surface .surface-heading { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px 4px; border: 0; }
+.astryx-page .schedule-surface .eyebrow, .astryx-page .school-day-note { display: none; }
+.astryx-page .schedule-surface h2 { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }
+.astryx-page .count-chip { background: #eef2ff; color: var(--blue-dark); border: 0; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+
+.astryx-page .schedule-list { display: flex; flex-direction: row; align-items: stretch; gap: 10px; padding: 8px 16px 14px; max-height: none; min-height: 0; overflow-x: auto; }
+.astryx-page .day-period:not(:has(.schedule-card)) { display: none; }
+.astryx-page .day-period { display: contents; }
+.astryx-page .day-period h3 { display: none; }
+.astryx-page #schedule-list:not(:has(.schedule-card))::after {
+  content: "No classes scheduled for this day. Pick another day above or click + Add class.";
+  font-size: 13px;
+  color: var(--muted);
+  padding: 10px 4px;
+}
+
+.astryx-page .schedule-card {
+  flex: 0 0 auto;
+  min-width: 228px;
+  max-width: 280px;
+  margin: 0 !important;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: #f8fafc;
+  border: 1.5px solid var(--line);
+  border-top: 3.5px solid hsl(var(--group-hue) 68% 52%);
+  border-left: 1.5px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  transition: transform 130ms ease, box-shadow 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+.astryx-page .schedule-card:hover { background: #ffffff; border-color: rgba(79, 70, 229, 0.35); border-top-color: hsl(var(--group-hue) 68% 52%); transform: translateY(-2px); box-shadow: 0 6px 16px rgba(15, 23, 42, 0.07); }
+.astryx-page .schedule-card.is-selected { background: #ffffff; border-color: var(--blue); border-top-color: var(--blue); box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.16), 0 8px 20px rgba(79, 70, 229, 0.12); }
+.astryx-page .schedule-time { flex-basis: 42px; font-size: 12.5px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--navy); }
+.astryx-page .schedule-time small { font-size: 10px; font-weight: 500; color: var(--muted); }
+.astryx-page .schedule-main strong { font-size: 14px; font-weight: 700; color: var(--navy); }
+.astryx-page .schedule-main span { font-size: 11.5px; color: var(--muted); }
+.astryx-page .status-pill { border-radius: 999px; font-size: 10px; font-weight: 700; padding: 3px 8px; margin-left: auto; }
+.astryx-page .status-pill.logged { background: var(--emerald-bg); color: var(--emerald); }
+.astryx-page .status-pill.current { background: var(--blue); color: #ffffff; }
+.astryx-page .status-pill.next { background: #fef3c7; color: #b45309; }
+
+/* ── 3. FULL-WIDTH FOCUSED STUDIO STAGE ────────────────────────────────── */
+.astryx-page .teaching-workspace { min-width: 0; width: 100%; max-width: 100%; }
+.astryx-page .group-view {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.astryx-page .group-view-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 14px 20px;
+  padding: 18px 24px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow-sm);
+}
+.astryx-page .group-view-heading > #back-to-schedule { order: 3; }
+.astryx-page .group-view-heading > div:not(.studio-tab-slot) { order: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.astryx-page .group-view-heading .eyebrow { display: none; }
+.astryx-page .group-view-heading h2 { font-size: 24px; font-weight: 800; letter-spacing: -0.03em; color: var(--navy); margin: 0; }
+.astryx-page .group-view-heading p { font-size: 13px; color: var(--muted); margin: 0; }
+
+.studio-tab-slot { order: 2; margin-left: auto; }
+.studio-tabs { display: inline-flex; gap: 4px; padding: 4px; background: #f1f5f9; border-radius: 11px; border: 1px solid var(--line); }
+.studio-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+.studio-tab:hover { color: var(--navy); }
+.studio-tab.is-active { background: #ffffff; color: var(--blue-dark); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1); }
+
+/* Previous Lesson Notes — FIRST right below Class Hero Header */
+.astryx-page #previous-records {
+  width: 100%;
+  max-width: 100%;
+  border-radius: 16px;
+  border: 1px solid rgba(79, 70, 229, 0.22);
+  background: linear-gradient(135deg, #ffffff 0%, #f8faff 100%);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.astryx-page #previous-records > summary {
+  background: transparent;
+  padding: 14px 20px;
+  font-weight: 700;
+  color: var(--navy);
+}
+.astryx-page #previous-records > summary:hover { background: rgba(79, 70, 229, 0.04); }
+.astryx-page #previous-records .previous-records-title { color: var(--blue-dark); }
+.astryx-page #previous-records .previous-notes-surface { padding: 0 20px 18px; }
+
+.astryx-page .live-grid {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.astryx-page #group-view[data-studio-tab="attendance"] .lesson-column { display: none; }
+.astryx-page #group-view[data-studio-tab="lesson"] #student-panel { display: none; }
+
+/* Reserve space on the right when the docked Lesson Side Menu is open (same >=901px breakpoint as left sidebar!) */
+@media (min-width: 901px) {
+  .astryx-page:has(#group-view:not([hidden])):not(:has(.app-shell[data-right-collapsed="true"])):not(:has(#group-view[data-studio-tab="attendance"])):not(:has(#group-view[data-studio-tab="lesson"])) .main-content {
+    padding-right: calc(var(--right-w) + 22px);
+  }
+  .astryx-page:has(#group-view:not([hidden])):not(:has(.app-shell[data-right-collapsed="true"])):not(:has(#group-view[data-studio-tab="attendance"])):not(:has(#group-view[data-studio-tab="lesson"])) .live-savebar {
+    left: calc(var(--left-w) + (100vw - var(--left-w) - var(--right-w)) / 2);
+    width: min(600px, calc(100vw - var(--left-w) - var(--right-w) - 32px));
+  }
+  .astryx-page:has(#group-view:not([hidden])):has(.app-shell[data-sidebar-collapsed="true"]):not(:has(.app-shell[data-right-collapsed="true"])):not(:has(#group-view[data-studio-tab="attendance"])):not(:has(#group-view[data-studio-tab="lesson"])) .live-savebar {
+    left: calc((100vw - var(--right-w)) / 2);
+    width: min(640px, calc(100vw - var(--right-w) - 140px));
+  }
+}
+
+/* ── Spacious Full-Width Attendance Card ───────────────────────────────── */
+.astryx-page .student-panel {
+  width: 100%;
+  max-width: 100%;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  box-shadow: var(--shadow-md);
+  overflow: visible;
+  min-width: 0;
+}
+.astryx-page .student-panel-heading { padding: 20px 24px 12px; gap: 12px; }
+.astryx-page .student-panel-heading .eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--blue); }
+.astryx-page .student-panel-heading h2 { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 3px; }
+.astryx-page .student-panel-heading p { font-size: 12.5px; color: var(--muted); }
+.astryx-page .student-panel-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.astryx-page .checklist-stats { padding: 0 24px 14px; gap: 8px; }
+.astryx-page .checklist-stat { padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; background: #f1f5f9; color: #334155; border: 1px solid var(--line); }
+.astryx-page .checklist-stat.present { background: var(--emerald-bg); color: var(--emerald); border-color: #a7f3d0; }
+.astryx-page .checklist-stat.absent { background: var(--rose-bg); color: var(--rose); border-color: #fecaca; }
+.astryx-page .checklist-stat.late { background: var(--violet-bg); color: var(--violet); border-color: #ddd6fe; }
+.astryx-page .checklist-stat.excused { background: var(--sky-bg); color: var(--sky); border-color: #bae6fd; }
+
+.astryx-page .attendance-toolbar { padding: 12px 24px; gap: 10px; background: #f8fafc; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.astryx-page .attendance-search-label input { min-height: 36px !important; padding: 7px 14px !important; border-radius: 999px !important; font-size: 13px; background: #ffffff; }
+
+.astryx-page .attendance-table-scroll { margin: 16px 24px 22px; border: 1px solid var(--line); border-radius: 14px; overflow: visible; background: #ffffff; }
+.astryx-page .student-list-head,
+.astryx-page .student-row {
+  grid-template-columns: minmax(140px, 1fr) 152px 116px 46px;
+  min-width: 0;
+  padding: 10px 16px;
+  gap: 12px;
+  align-items: center;
+}
+.astryx-page .student-list-head { background: #f8fafc; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line); border-radius: 14px 14px 0 0; }
+.astryx-page .student-list-head > span:last-child { display: block; text-align: center; }
+.astryx-page .student-note-wrap { grid-column: auto; width: 100%; }
+.astryx-page .student-row {
+  min-height: 58px;
+  background: #ffffff;
+  box-shadow: none;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.05);
+  transition: background 120ms ease;
+}
+.astryx-page .student-row:last-child { border-bottom: 0; border-radius: 0 0 14px 14px; }
+.astryx-page .student-row .student-identity {
+  position: static;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.astryx-page .student-list-head span:first-child {
+  position: static;
+  background: transparent;
+  box-shadow: none;
+}
+.astryx-page .student-row[data-attendance="present"] { background: #ffffff; box-shadow: inset 3px 0 #10b981; }
+.astryx-page .student-row[data-attendance="present"]:hover { background: #f8fafc; }
+.astryx-page .student-row[data-attendance="absent"] { background: #fef2f2; box-shadow: inset 3px 0 var(--rose); }
+.astryx-page .student-row[data-attendance="absent"]:hover { background: #fee2e2; }
+.astryx-page .student-row[data-attendance="late"] { background: #f5f3ff; box-shadow: inset 3px 0 var(--violet); }
+.astryx-page .student-row[data-attendance="late"]:hover { background: #ede9fe; }
+.astryx-page .student-row[data-attendance="excused"] { background: #f0f9ff; box-shadow: inset 3px 0 var(--sky); }
+.astryx-page .student-row[data-attendance="excused"]:hover { background: #e0f2fe; }
+.astryx-page .student-name-button { font-size: 14px; font-weight: 600; color: var(--navy); }
+.astryx-page .student-name-button:hover { color: var(--blue); }
+.astryx-page .student-score { font-size: 11.5px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+.astryx-page .attendance-group,
+.astryx-page .participation-group { display: inline-flex; width: fit-content; gap: 3px; padding: 3px; border-radius: 10px; background: #f1f5f9; border: 1px solid rgba(15, 23, 42, 0.06); }
+.astryx-page .choice-button { border-radius: 7px; min-height: 31px; padding: 4px 10px; font-size: 12px; font-weight: 700; border: 1px solid transparent; background: transparent; color: #475569; transition: all 120ms ease; }
+.astryx-page .attendance-group .choice-button { width: 33px; padding: 4px 0; text-align: center; }
+.astryx-page .choice-button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.8); color: var(--navy); }
+.astryx-page .choice-button.is-present[aria-pressed="true"] { background: #ffffff; color: var(--emerald); border-color: #a7f3d0; box-shadow: 0 1px 2px rgba(5, 150, 105, 0.14); }
+.astryx-page .choice-button.is-absent[aria-pressed="true"] { background: var(--rose); color: #ffffff; border-color: var(--rose); }
+.astryx-page .choice-button.is-late[aria-pressed="true"] { background: var(--violet); color: #ffffff; border-color: var(--violet); }
+.astryx-page .choice-button.is-excused[aria-pressed="true"] { background: var(--sky); color: #ffffff; border-color: var(--sky); }
+.astryx-page .participation-group .choice-button[aria-pressed="true"] { background: #ffffff; color: var(--navy); border-color: var(--line-strong); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
+.astryx-page .participation-group .choice-button[data-value="1"][aria-pressed="true"] { background: var(--emerald-bg); color: var(--emerald); border-color: #a7f3d0; }
+.astryx-page .participation-group .choice-button.is-noise[aria-pressed="true"] { background: var(--rose-bg); color: var(--rose); border-color: #fecaca; }
+
+/* Note Icon Trigger + Relative Popover */
+.studio-note-cell {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.studio-note-trigger {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  background: #ffffff;
+  color: #64748b;
+  cursor: pointer;
+  transition: all 130ms ease;
+}
+
+.studio-note-trigger:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-pale);
+}
+
+.studio-note-trigger.has-note {
+  border-color: rgba(79, 70, 229, 0.35);
+  background: var(--blue-pale);
+  color: var(--blue-dark);
+}
+
+.studio-note-trigger.has-note::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+
+.studio-note-popover {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 45;
+  width: 280px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 16px 40px -8px rgba(15, 23, 42, 0.22), 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+.studio-note-cell.is-upward .studio-note-popover {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+
+.studio-note-cell.is-open .studio-note-popover {
+  display: block;
+}
+
+.studio-note-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.studio-note-popover-head strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--navy);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-note-close {
+  border: 0;
+  background: var(--blue-pale);
+  color: var(--blue-dark);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.studio-note-close:hover {
+  background: #e0e7ff;
+}
+
+.astryx-page .student-note {
+  width: 100%;
+  min-height: 74px;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px solid var(--line-strong);
+  resize: vertical;
+}
+.astryx-page .student-note:focus { background: #ffffff; }
+
+/* ── 4. DOCKED RIGHT SIDE MENU FOR LESSON RECORDING ───────────────────── */
+.studio-right-toggle-slot, .studio-right-reveal-slot { display: contents; }
+.studio-right-bottom-slot {
+  margin-top: auto;
+  padding: 12px 20px 18px;
+  border-top: 1px solid var(--line);
+  background: #ffffff;
+}
+
+.studio-right-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: #f8fafc;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 130ms ease;
+}
+.studio-right-toggle:hover { background: #eef2ff; border-color: #c7d2fe; color: var(--blue-dark); }
+
+.studio-right-hide-bottom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  background: #f8fafc;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 130ms ease;
+}
+.studio-right-hide-bottom:hover { background: #eef2ff; border-color: #c7d2fe; color: var(--blue-dark); }
+
+.studio-reveal-right-top { left: auto; right: 14px; top: 14px; }
+.studio-reveal-right-bottom { left: auto; right: 14px; bottom: 18px; }
+
+.astryx-page .lesson-column {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: var(--right-w);
+  height: 100vh;
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--line-strong);
+  background: #ffffff;
+  box-shadow: -10px 0 32px -12px rgba(15, 23, 42, 0.12);
+  overflow-y: auto;
+  transition: transform 180ms ease;
+}
+
+.astryx-page .app-shell[data-right-collapsed="true"] .lesson-column {
+  transform: translateX(100%);
+  pointer-events: none;
+}
+
+/* In full-width Lesson studio tab, bring it into the main canvas */
+.astryx-page #group-view[data-studio-tab="lesson"] .lesson-column {
+  position: static;
+  width: 100%;
+  height: auto;
+  border-left: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  transform: none;
+  pointer-events: auto;
+}
+
+.astryx-page #group-view[data-studio-tab="lesson"] .studio-right-toggle,
+.astryx-page #group-view[data-studio-tab="lesson"] .studio-right-bottom-slot {
+  display: none;
+}
+
+.astryx-page .lesson-surface {
+  container-type: inline-size;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 18px 20px 36px;
+  border-radius: 0;
+  border: 0;
+  background: #ffffff;
+  box-shadow: none;
+}
+
+.astryx-page #group-view[data-studio-tab="lesson"] .lesson-surface {
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-md);
+  padding: 22px 24px 26px;
+}
+
+.astryx-page .lesson-heading {
+  padding: 0 0 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.astryx-page .lesson-heading .eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--blue); }
+.astryx-page .lesson-heading h2 { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; }
+
+.astryx-page #lesson-form {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Compact inline context bar */
+.astryx-page .lesson-context {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.astryx-page .lesson-context > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.astryx-page .lesson-context strong { font-size: 13.5px; font-weight: 700; }
+.astryx-page .lesson-context span { font-size: 12px; color: var(--muted); }
+
+/* Row 1: Lesson Type & Lesson Status side-by-side */
+.studio-lesson-meta-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid var(--line);
+}
+
+.astryx-page .record-fieldset { margin: 0; }
+.astryx-page .record-fieldset legend,
+.astryx-page .rating-fieldset legend {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 7px;
+}
+
+.astryx-page .record-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.astryx-page .record-options label { flex: 1 1 auto; }
+
+.astryx-page .record-options span {
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 8px;
+  min-height: 33px;
+  padding: 5px 10px;
+  background: #ffffff;
+  border: 1px solid var(--line-strong);
+  color: #334155;
+  white-space: nowrap;
+}
+.astryx-page .record-options input:checked + span {
+  border-color: var(--blue);
+  background: var(--blue-pale);
+  color: var(--blue-dark);
+}
+
+.astryx-page .custom-type-wrap { margin-top: 8px; }
+.astryx-page .custom-type-wrap label { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+.astryx-page .custom-type-wrap input { width: 100%; padding: 7px 10px; }
+
+/* Row 2: Unit & Lesson Title side-by-side */
+.studio-title-row {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr;
+  gap: 14px;
+}
+
+.studio-title-row label,
+.studio-next-wrap label,
+.studio-notes-editor-wrap .field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.studio-title-row input { width: 100%; padding: 9px 12px; }
+
+/* Row 3: Main Practical Side-by-Side Writing Canvas */
+.studio-writing-canvas {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+.studio-notes-editor-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.astryx-page .lesson-notes-toolbar {
+  margin-bottom: 0;
+  padding: 6px 10px;
+  background: #f8fafc;
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  border-radius: 11px 11px 0 0;
+  gap: 5px;
+}
+
+.astryx-page #lesson-notes {
+  flex: 1;
+  min-height: 220px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 0 0 11px 11px;
+  font-size: 14px;
+  line-height: 1.65;
+  background: #ffffff;
+}
+
+.studio-followup-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.studio-next-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.astryx-page #lesson-nextClassNotes {
+  width: 100%;
+  flex: 1;
+  min-height: 120px;
+  background: #f8faff;
+  border-left: 3.5px solid var(--blue);
+  padding: 11px 14px;
+  font-size: 13.5px;
+  resize: vertical;
+}
+
+.astryx-page .rating-fieldset { margin: 0; }
+.astryx-page .rating-options { gap: 6px; }
+.astryx-page .rating-options span { border-radius: 9px; background: #f8fafc; border: 1px solid var(--line-strong); padding: 6px 4px; }
+.astryx-page .rating-options input:checked + span { border-color: var(--blue); background: var(--blue); color: #ffffff; }
+.astryx-page .rating-options input:checked + span small { color: rgba(255, 255, 255, 0.85); }
+
+.astryx-page .lesson-actions {
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* ── 5. FLOATING DARK-GLASS COMMAND DOCK ───────────────────────────────── */
+.astryx-page .live-savebar {
+  position: fixed;
+  bottom: 18px;
+  left: calc(248px + (100vw - 248px) / 2);
+  transform: translateX(-50%);
+  z-index: 25;
+  width: min(680px, calc(100vw - 290px));
+  margin: 0;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 18px 40px -10px rgba(15, 23, 42, 0.45);
+  color: #f8fafc;
+  gap: 14px;
+  transition: left 180ms ease, width 180ms ease;
+}
+
+.astryx-page .app-shell[data-sidebar-collapsed="true"] .live-savebar {
+  left: 50%;
+  width: min(680px, calc(100vw - 160px));
+}
+
+.astryx-page .live-savebar span { font-size: 12.5px; font-weight: 600; color: #cbd5e1; padding-left: 6px; }
+.astryx-page .live-savebar span.has-changes { color: #fbbf24; }
+.astryx-page .live-savebar #next-class-button { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.14); color: #ffffff; border-radius: 999px; }
+.astryx-page .live-savebar #next-class-button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.18); }
+.astryx-page .live-savebar #save-all-button { border-radius: 999px; padding-inline: 18px; background: #6366f1; color: #ffffff; }
+.astryx-page .live-savebar #save-all-button:hover:not(:disabled) { background: #818cf8; }
+
+/* ── Shared Controls, Buttons, Inputs, Notices ─────────────────────────── */
+.astryx-page .notice { border-radius: 12px; padding: 11px 16px; font-size: 13px; font-weight: 500; background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3; margin-bottom: 14px; }
+.astryx-page .notice.error { background: var(--rose-bg); border-color: #fecaca; color: #991b1b; }
+.astryx-page .button { min-height: 36px; padding: 7px 13px; border-radius: 9px; font-size: 12.5px; font-weight: 600; transition: all 140ms ease; }
+.astryx-page .button-primary { background: var(--blue); color: #ffffff; border: 1px solid transparent; }
+.astryx-page .button-primary:hover:not(:disabled) { background: var(--blue-dark); }
+.astryx-page .button-quiet { background: #ffffff; color: #334155; border: 1px solid var(--line-strong); }
+.astryx-page .button-quiet:hover:not(:disabled) { background: #f8fafc; color: var(--navy); }
+.astryx-page .icon-button { border-radius: 9px; width: 34px; height: 34px; border: 1px solid var(--line-strong); background: #ffffff; color: #334155; }
+
+.astryx-page input:not([type="checkbox"]):not([type="radio"]),
+.astryx-page select,
+.astryx-page textarea { border: 1px solid var(--line-strong); border-radius: 9px; font-size: 13px; background: #ffffff; color: var(--text); }
+.astryx-page input:not([type="checkbox"]):not([type="radio"]):focus,
+.astryx-page select:focus,
+.astryx-page textarea:focus,
+.astryx-page #lesson-notes:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14); outline: none; }
+
+/* ── Sign-In Welcome & Empty State ─────────────────────────────────────── */
+.astryx-page .teaching-empty { min-height: 340px; display: grid; place-items: center; padding: 40px 28px; border-radius: 20px; border: 1.5px dashed rgba(79, 70, 229, 0.24); background: #ffffff; }
+.astryx-page .teaching-empty svg { width: 34px; height: 34px; color: var(--blue); }
+.astryx-page .access-panel { max-width: 460px; margin: 64px auto; border-radius: 22px; border: 1px solid var(--line); background: #ffffff; box-shadow: var(--shadow-lg); overflow: hidden; }
+.studio-access-hero { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 28px 24px 22px; background: linear-gradient(135deg, #111318 0%, #1e1b4b 55%, #312e81 100%); }
+.studio-mark-lg { width: 48px; height: 48px; border-radius: 14px; }
+.studio-mark-lg svg { width: 24px; height: 24px; }
+.studio-access-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.studio-access-pills span { padding: 4px 11px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #e0e7ff; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.18); }
+.astryx-page .access-content { padding: 30px 34px 36px; }
+.astryx-page .access-content .eyebrow { font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; color: var(--blue); }
+.astryx-page .access-content h2 { font-size: 24px; font-weight: 800; letter-spacing: -0.03em; margin: 6px 0 8px; }
+.astryx-page .access-form .button { min-height: 44px; font-size: 14px; border-radius: 11px; }
+
+/* ── Analysis Page inside Studio Shell ─────────────────────────────────── */
+.astryx-page .analysis-heading { margin-bottom: 18px; }
+.astryx-page .analysis-heading h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.03em; }
+.astryx-page .analysis-filters,
+.astryx-page .analysis-context,
+.astryx-page .analysis-card,
+.astryx-page .analysis-metric { background: #ffffff; border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-sm); }
+.astryx-page .trend-bar { background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+.astryx-page .trend-bar > span { background: linear-gradient(90deg, #4f46e5, #0ea5e9); border-radius: 999px; }
+
+/* ── Dialogs & Week Preview Overlay ────────────────────────────────────── */
+.astryx-page dialog { border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow-lg); }
+.astryx-page dialog::backdrop { background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(5px); }
+.astryx-page .week-preview { z-index: 50; border-radius: 18px; border: 1px solid var(--line-strong); box-shadow: var(--shadow-lg); }
+
+@container (max-width: 680px) {
+  .studio-lesson-meta-strip { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px; }
+  .studio-writing-canvas { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .astryx-page #lesson-notes { min-height: 150px; }
+  .astryx-page #lesson-nextClassNotes { min-height: 82px; }
+}
+
+/* ── Responsive: Laptop, Tablet & Mobile (Zero Overflow 320px–1680px) ─── */
+@media (max-width: 1280px) {
+  :root:has(body.astryx-page) {
+    --left-w: 210px;
+    --right-w: 332px;
+  }
+  .astryx-page .main-content, .astryx-page .analysis-main { padding: 16px 16px 116px; }
+  .astryx-page .attendance-table-scroll { margin: 12px 14px 18px; overflow-x: auto; }
+  .astryx-page .student-list-head, .astryx-page .student-row { min-width: 420px; padding: 10px 10px; gap: 8px; }
+  .astryx-page .schedule-rail {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "controls"
+      "strip"
+      "classes";
+  }
+  .astryx-page .schedule-controls { border-right: 0; }
+}
+
+@media (max-width: 900px) {
+  .astryx-page .lesson-column {
+    position: static;
+    width: 100%;
+    height: auto;
+    margin-top: 18px;
+    border-left: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+    transform: none;
+    pointer-events: auto;
+  }
+  .astryx-page .lesson-surface {
+    border-radius: 18px;
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-md);
+  }
+  .studio-right-toggle, .studio-right-bottom-slot, .studio-reveal-right-top, .studio-reveal-right-bottom { display: none; }
+  .astryx-page .app-shell,
+  .astryx-page .app-shell[data-sidebar-collapsed="true"] {
+    display: block;
+  }
+  .astryx-page .studio-sidebar {
+    position: sticky;
+    top: 0;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--sidebar-border);
+    overflow: visible;
+  }
+  .astryx-page .app-shell[data-sidebar-collapsed="true"] .studio-sidebar {
+    display: none;
+  }
+  .studio-sidebar-inner { padding: 12px 14px; gap: 10px; }
+  .studio-sidebar-top { flex-direction: row; align-items: center; justify-content: space-between; padding-bottom: 8px; }
+  .studio-section-label, .studio-shortcuts { display: none; }
+  .astryx-page .studio-sidebar .astryx-navigation,
+  .astryx-page .studio-sidebar .topbar-actions,
+  .astryx-page .studio-sidebar .astryx-utilities,
+  .astryx-page .studio-sidebar .class-filters { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  .astryx-page .studio-sidebar .astryx-button,
+  .astryx-page .studio-sidebar .class-filter { width: auto; min-height: 32px; padding: 5px 10px; font-size: 12px; }
+  .studio-sidebar-footer { padding-top: 8px; margin-top: 0; }
+  .studio-sidebar-hide-bottom { width: auto; align-self: flex-start; }
+  .astryx-page .main-content, .astryx-page .analysis-main { padding: 16px 14px 116px; }
+  .astryx-page .live-savebar,
+  .astryx-page .app-shell[data-sidebar-collapsed="true"] .live-savebar {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: auto;
+    transform: none;
+    border-radius: 16px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+  }
+  .studio-reveal-bottom { bottom: 82px; }
+}
+
+@media (max-width: 760px) {
+  .studio-writing-canvas { grid-template-columns: minmax(0, 1fr); }
+  .studio-title-row { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 700px) {
-  .astryx-nav-row { padding: 14px; gap: 12px; }
-  .astryx-brand { font-size: 15px; gap: 8px; }
-  .astryx-mark { width: 32px; height: 32px; border-radius: 9px; }
-  .astryx-utilities { flex-basis: 100%; order: 3; margin: 0; justify-content: flex-start; }
-  .astryx-utilities .connection-state { flex-basis: auto; margin-right: auto; text-align: left; }
-  .astryx-navigation { order: 2; width: auto; margin-left: auto; gap: 4px; }
-  .astryx-navigation .astryx-button { font-size: 11px; }
-  .astryx-navigation .astryx-button svg { display: none; }
-  .astryx-action-row { padding: 10px 14px; }
-  .astryx-page .topbar-actions { width: 100%; justify-content: flex-start; }
-  .astryx-page .topbar-actions .astryx-button { font-size: 11px; }
-  .astryx-page .main-content, .astryx-page .analysis-main { padding: 24px 14px 100px; }
-  .astryx-page .page-heading, .astryx-page .analysis-heading { align-items: flex-start; flex-wrap: wrap; margin-bottom: 24px; }
-  .astryx-page .astryx-page-heading h1 { font-size: 27px; }
-  .astryx-page .heading-detail { font-size: 12px; }
-  .astryx-page .workspace-toolbar { gap: 8px; }
-  .astryx-page .teaching-layout { display: block; }
-  .astryx-page .schedule-rail { position: static; margin-bottom: 16px; }
-  .astryx-page .schedule-controls { padding: 12px; }
-  .astryx-page .date-controls { flex: 1; width: auto; }
-  .astryx-page .chosen-date { flex-basis: 100%; }
-  .astryx-page .week-strip { padding: 8px; }
-  .astryx-page .week-day { min-height: 45px; }
-  .astryx-page .schedule-list { display: flex; min-height: 0; max-height: 200px; padding: 8px 10px 12px; gap: 8px; }
-  .astryx-page .schedule-card { min-width: 190px; flex: 0 0 auto; }
-  .astryx-page .schedule-card + .schedule-card { margin-top: 0; }
-  .astryx-page .group-view { overflow: hidden; }
-  .astryx-page .group-view-heading { padding: 14px; flex-wrap: wrap; }
-  .astryx-page .group-view-heading > div { display: block; }
-  .astryx-page .group-view-heading h2 { text-align: left; margin-bottom: 4px; }
-  .astryx-page .student-panel-heading { padding: 16px 14px 10px; }
-  .astryx-page .attendance-toolbar { padding: 12px 14px; }
+  .studio-brand-text small { display: none; }
+  .astryx-page .mobile-jump { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+  .astryx-page .mobile-jump .button { font-size: 10.5px; padding: 6px 4px; white-space: normal; text-align: center; min-width: 0; }
+  .astryx-page .group-view-heading { padding: 14px; }
+  .studio-tab-slot { margin-left: 0; width: 100%; }
+  .studio-tabs { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .studio-tab { justify-content: center; padding: 6px 4px; font-size: 11px; }
+  .studio-tab svg { display: none; }
+  .astryx-page .student-panel-heading { padding: 14px; }
   .astryx-page .checklist-stats { padding: 0 14px 10px; }
-  .astryx-page .attendance-table-scroll { margin: 0 14px 16px; }
-  .astryx-page .table-scroll-hint { display: block; padding: 0 14px; margin: 0 0 8px; font-size: 10px; color: var(--muted); }
-  .astryx-page .student-panel { overflow: hidden; }
-  .astryx-page .mobile-jump { gap: 5px; margin-bottom: 10px; padding: 5px 0; }
-  .astryx-page .mobile-jump .button { font-size: 10px; padding: 7px 4px; white-space: normal; }
-  .astryx-page .live-savebar { position: fixed; padding: 12px 14px; flex-wrap: wrap; }
-  .astryx-page .live-savebar span { font-size: 10px; }
-  .astryx-page .live-save-actions { margin-left: auto; }
-  .astryx-page .teaching-empty { min-height: 250px; padding: 24px; }
-  .astryx-page .access-panel { margin: 28px auto; }
-  .astryx-page .access-content { padding: 28px; }
+  .astryx-page .attendance-toolbar { padding: 10px 14px; }
+  .astryx-page .attendance-table-scroll { margin: 12px 14px 16px; overflow-x: auto; }
+  .astryx-page .student-list-head, .astryx-page .student-row { min-width: 440px; padding: 10px 12px; gap: 8px; }
+  .studio-note-popover { width: min(260px, calc(100vw - 40px)); }
+  .astryx-page .table-scroll-hint { display: block; padding: 0 14px; margin: 10px 0 0; font-size: 11px; color: var(--muted); }
+  .astryx-page .lesson-surface { padding: 14px; }
+  .astryx-page .access-panel { margin: 20px auto; }
+  .astryx-page .access-content { padding: 24px 20px; }
+}
+
+
+/* Astryx Studio overrides for Markbook, Admin & Assessment modals */
+.astryx-page dialog.wide-dialog {
+  width: min(1140px, calc(100vw - 32px));
+  max-height: min(90vh, 860px);
+  padding: 0;
+  border-radius: 20px;
+  background: #f8fafc;
+}
+.astryx-page dialog.wide-dialog > .dialog-heading {
+  padding: 20px 28px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--line);
+}
+.astryx-page #markbook-body,
+.astryx-page #school-admin-body {
+  padding: 22px 28px 28px;
+}
+.astryx-page .mb-tab-btn.is-active {
+  background: #4f46e5;
+  color: #ffffff;
+}
+.astryx-page .mb-assess-pill.is-active {
+  background: #4f46e5;
+  border-color: #4f46e5;
+  color: #ffffff;
+}
+
+.astryx-page #archives-dialog {
+  width: min(680px, calc(100vw - 32px));
+  border-radius: 20px;
+  background: #f8fafc;
+}
+.astryx-page #archives-dialog > .dialog-heading {
+  padding: 20px 24px;
+  background: #ffffff;
+}
+.astryx-page #archives-status { padding: 14px 24px 8px; }
+.astryx-page #archives-list { padding: 8px 24px 24px; }
+.astryx-page .archive-entry button:hover { border-color: #4f46e5; color: #4f46e5; background: #eef2ff; }
+
+.astryx-page .markbook-page {
+  padding: 8px 4px 40px;
+}
+.astryx-page .markbook-page #markbook-body {
+  padding: 0;
+}
+
+/* Release the right-hand Lesson Studio reservation when viewing full-page Markbook or Groups */
+.astryx-page:has(#markbook-page:not([hidden])) .main-content,
+.astryx-page:has(#groups-page:not([hidden])) .main-content {
+  padding-right: 32px !important;
+  max-width: 100% !important;
+}
+.astryx-page:has(#markbook-page:not([hidden])) .lesson-column,
+.astryx-page:has(#markbook-page:not([hidden])) .live-savebar,
+.astryx-page:has(#markbook-page:not([hidden])) .studio-right-reveal-slot,
+.astryx-page:has(#groups-page:not([hidden])) .lesson-column,
+.astryx-page:has(#groups-page:not([hidden])) .live-savebar,
+.astryx-page:has(#groups-page:not([hidden])) .studio-right-reveal-slot {
+  display: none !important;
 }

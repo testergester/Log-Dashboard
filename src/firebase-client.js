@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, connectAuthEmulator, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, connectAuthEmulator, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithCustomToken, updatePassword } from 'firebase/auth';
 import { getDatabase, ref, get, update, query, orderByChild, startAt, endAt, onValue, connectDatabaseEmulator, serverTimestamp } from 'firebase/database';
 import { SECTIONS, mutation, viewData } from './data-model.js';
 
@@ -42,6 +42,18 @@ export async function emulatorLogin(email,password){
   try{await signInWithEmailAndPassword(auth,email,password);}catch(e){if(['auth/user-not-found','auth/invalid-credential'].includes(e.code))await createUserWithEmailAndPassword(auth,email,password);else throw e;}
 }
 export async function logout(){stopWatch();if(auth)await signOut(auth);}
+export async function loginWithCustomToken(customToken){
+  if(!configured)throw new Error('Firebase has not been configured yet.');
+  await signInWithCustomToken(auth,customToken);
+}
+export async function changeCurrentPassword(newPassword){
+  if(!auth?.currentUser)throw sessionError();
+  await updatePassword(auth.currentUser,newPassword);
+}
+export async function getIdToken(forceRefresh=false){
+  if(!auth?.currentUser)throw sessionError();
+  return auth.currentUser.getIdToken(forceRefresh);
+}
 export function historyRange(date){
   const d=new Date(date+'T12:00:00Z'),start=new Date(d),end=new Date(d);
   start.setUTCDate(d.getUTCDate()-90);end.setUTCDate(d.getUTCDate()+30);
@@ -72,11 +84,12 @@ export async function request(action,fields={}){
   const uid=user.uid,epoch=generation;
   if(action==='load')return load(fields.range);
   if(!online || (typeof navigator!=='undefined' && navigator.onLine===false))throw new Error('You are offline. Your changes are unsaved. Reconnect before saving.');
+  if(action==='deleteClass'){await load();check(uid,epoch);}
   const ctx={uuid:()=>crypto.randomUUID(),timestamp:serverTimestamp(),today:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tashkent',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())};
   const before=structuredClone(cache);
   const {changes,result}=mutation(before,action,fields,ctx);
   if(fields.expectedRevision!==undefined){
-    const source={saveClass:'timetable',archiveClass:'timetable',restoreClass:'timetable',saveStudent:'students',archiveStudent:'students',restoreStudent:'archivedStudents',saveLog:'lessonLogs',editLog:'lessonLogs',archiveLog:'lessonLogs',restoreLog:'archivedLessonLogs'}[action];
+    const source={saveClass:'timetable',archiveClass:'timetable',restoreClass:'timetable',saveStudent:'students',archiveStudent:'students',restoreStudent:'archivedStudents',saveLog:'lessonLogs',editLog:'lessonLogs',archiveLog:'lessonLogs',restoreLog:'archivedLessonLogs',saveGradingSettings:'gradingSettings',saveAssessment:'assessments',saveAssessmentRow:'assessments',archiveAssessment:'assessments',restoreAssessment:'archivedAssessments',saveFormativeMark:'termFormative'}[action];
     if(source){const path=Object.keys(changes).find(p=>p.startsWith(source+'/'));const old=path&&before[source]?.[path.slice(source.length+1)];if((old?.revision||0)!==fields.expectedRevision)throw new Error('This record changed elsewhere. Refresh before saving.');}
   }
   try{
@@ -86,7 +99,7 @@ export async function request(action,fields={}){
     check(uid,epoch);
     saved.forEach(([path,value])=>{const [section,id]=path.split('/');cache[section]??={};if(value===null)delete cache[section][id];else cache[section][id]=value;});
     if(result==='reload')return viewData(cache);
-    const primary=saved.find(([path,value])=>value&&['timetable','lessonLogs','attendanceChecklists','students','classStudents'].includes(path.split('/')[0]))?.[1];
+    const primary=saved.find(([path,value])=>value&&['timetable','lessonLogs','attendanceChecklists','students','classStudents','gradingSettings','assessments','termFormative'].includes(path.split('/')[0]))?.[1];
     const resolved=JSON.parse(JSON.stringify(result),(_k,v)=>v&&typeof v==='object'&&v['.sv']==='timestamp'?(primary?.updatedAt||Date.now()):v);
     if(action==='saveClass')resolved.meetings=Object.values(resolved.meetings).sort((a,b)=>a.weekday===resolved.weekday?-1:b.weekday===resolved.weekday?1:a.weekday-b.weekday);
     return resolved;

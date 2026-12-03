@@ -1,4 +1,4 @@
-import {store, initializeAccess} from './app-access.js';
+import {store, schoolClient, initializeAccess} from './app-access.js';
 import {TeachingAnalysis} from './analysis-model.js';
 import {attachArchives} from './archives.js';
 "use strict";
@@ -39,7 +39,17 @@ import {attachArchives} from './archives.js';
     busy = true; $("#refresh-analysis").disabled = true; $("#refresh-analysis").textContent = "Refreshing…"; $("#analysis-workspace").setAttribute("aria-busy", "true"); notice("Loading your teaching records…");
     const requestedToken = token,requestedEpoch=accountEpoch;
     try {
-      const next = await request("load", {token: requestedToken,range:($('#analysis-start').value||$('#analysis-end').value)?{start:$('#analysis-start').value||'0000-01-01',end:$('#analysis-end').value||'9999-12-31'}:undefined});
+      const user = store.currentUser();
+      let wantsSchool = schoolClient.getPreferredMode() === 'school';
+      if (!wantsSchool && user?.getIdTokenResult) {
+        try {
+          const tok = await user.getIdTokenResult();
+          if (tok?.claims?.role === 'teacher' && tok?.claims?.schoolId) wantsSchool = true;
+        } catch { /* fall back to independent */ }
+      }
+      const next = wantsSchool
+        ? await schoolClient.snapshot()
+        : await request("load", {token: requestedToken,range:($('#analysis-start').value||$('#analysis-end').value)?{start:$('#analysis-start').value||'0000-01-01',end:$('#analysis-end').value||'9999-12-31'}:undefined});
       if (token !== requestedToken || requestedEpoch!==accountEpoch) return;
       if (!Array.isArray(next.classes) || !Array.isArray(next.logs)) throw Error("The database returned unexpected data.");
       const keys = ["students","enrollments","studentRecords","checklists"];
@@ -55,7 +65,8 @@ import {attachArchives} from './archives.js';
     }
   }
   function renderGroups() {
-    const ids = [...new Set([...data.classes.map(g=>g.id), ...data.logs.map(g=>g.classId), ...(data.studentRecords || []).map(g=>g.classId), ...(data.enrollments || []).map(g=>g.classId)])];
+    const activeClasses = (data.classes || []).filter(g => g.active !== false);
+    const ids = [...new Set(activeClasses.map(g => g.id))];
     ids.sort((a,b) => groupName(a).localeCompare(groupName(b)));
     selectedGroups.forEach(id => {if (!ids.includes(id)) selectedGroups.delete(id);});
     if (!groupsInitialized && ids.length) selectedGroups.add(ids[0]);
@@ -64,12 +75,12 @@ import {attachArchives} from './archives.js';
     ids.forEach(id => {
       const label = document.createElement("label"), input = document.createElement("input"), span = document.createElement("span");
       input.type = "checkbox"; input.value = id; input.checked = selectedGroups.has(id);
-      span.textContent = groupName(id) + (groupName(id) !== id ? " · " + id : "") + (data.classes.find(g=>g.id === id)?.active === false ? " · inactive" : "");
+      span.textContent = groupName(id) + (groupName(id) !== id ? " · " + id : "");
       input.addEventListener("change", () => {input.checked ? selectedGroups.add(id) : selectedGroups.delete(id); selectedStudent = ""; showAllStudents = false; render();});
       label.dataset.groupLabel = span.textContent.toLowerCase();
       label.append(input,span); options.append(label);
     });
-    if (!ids.length) options.textContent = "No groups yet. Add a class in the teaching week.";
+    if (!ids.length) options.textContent = "No active groups yet. Add or restore a group in the teaching week.";
   }
   function metric(label, value, hint) { return `<div class="analysis-metric"><span>${label}</span><strong>${escape(value)}</strong><small>${escape(hint)}</small></div>`; }
   function empty(message) { return `<p class="analysis-empty">${escape(message)}</p>`; }
@@ -89,9 +100,29 @@ import {attachArchives} from './archives.js';
     const recorded = summary.students.filter(s => s.count).length;
     $("#record-coverage").textContent = `${recorded} of ${summary.students.length} students have records in this selection. ` +
       (summary.meetings < 3 ? "Limited history — these results describe saved meetings, not a trend." : "Missing checklists are excluded from attendance.");
-    $("#analysis-metrics").innerHTML = metric("Students", summary.students.length, recorded + " with saved records") + metric("Attendance rate", percent(summary.attendance), summary.attended + " attended / " + summary.expected + " expected · " + summary.late + " late · " + summary.excused + " excused") + metric("Participation points", summary.count ? signed(summary.points) : "—", quantity(summary.absent, "absence") + " · " + quantity(summary.positive, "positive mark")) + metric("Student notes", summary.notes, "Teacher observations in saved meetings");
-    renderTrend(); renderInsights(); renderStudents(); renderDetail(false); renderNotes();
+    $("#analysis-metrics").innerHTML = metric("Students", summary.students.length, recorded + " with saved records") + metric("Attendance rate", percent(summary.attendance), summary.attended + " attended / " + summary.expected + " expected · " + summary.late + " late · " + summary.excused + " excused") + metric("Participation points", summary.count ? signed(summary.points) : "—", quantity(summary.absent, "absence") + " · " + quantity(summary.positive, "positive mark")) + metric("Quarter quality", summary.quarterSummary?.quality != null ? percent(summary.quarterSummary.quality) : "—", summary.quarterSummary ? `Pass ${percent(summary.quarterSummary.pass)} · Mean ${summary.quarterSummary.average != null ? summary.quarterSummary.average.toFixed(2) : '—'}/5` : "Add СОР/СОЧ marks in Markbook");
+    renderTrend(); renderInsights(); renderPedtech(); renderStudents(); renderDetail(false); renderNotes();
     if (!selectedGroups.size) notice("Choose at least one group to see its analysis.");
+  }
+  function renderPedtech() {
+    const termEl = $("#pedtech-term-label");
+    if (termEl) termEl.textContent = `Term ${summary.term || 1}`;
+    const heat = $("#skill-heatmap");
+    if (heat) {
+      heat.innerHTML = summary.skills?.length
+        ? `<div class="trend-list">${summary.skills.map(sk => `<div class="trend-row"><span>${escape(sk.skill)}</span><div class="trend-bar"><span class="${sk.percentage < 60 ? 'is-low' : sk.percentage >= 85 ? 'is-high' : ''}" style="width:${Math.min(100, Math.round(sk.percentage || 0))}%"></span></div><strong>${percent(sk.percentage)}</strong><small>${sk.count} marks</small></div>`).join("")}</div><p class="analysis-footnote">Aggregated across skill-tagged СОР and СОЧ assessment parts. Skills below 60% highlight reteach priorities.</p>`
+        : empty("Add skill-tagged assessment parts in Markbook to see the class skill heatmap.");
+    }
+    const matrix = $("#pedtech-matrix");
+    if (matrix) {
+      const q = summary.quadrants || {};
+      matrix.innerHTML = `<div class="pedtech-quadrants">
+        <div class="pedtech-quad is-warn"><span>Attendance barrier</span><strong>${q.attendanceBarrier || 0}</strong><small>Low attendance + low/pending mastery</small></div>
+        <div class="pedtech-quad is-danger"><span>Skill gap</span><strong>${q.skillGap || 0}</strong><small>Present, but struggling on assessments/skills</small></div>
+        <div class="pedtech-quad is-info"><span>Boundary watch</span><strong>${q.boundaryWatch || 0}</strong><small>Within 4 pts of next grade cutoff</small></div>
+        <div class="pedtech-quad is-good"><span>Quality (4–5)</span><strong>${q.quality || 0}</strong><small>Meeting or exceeding target mastery</small></div>
+      </div>`;
+    }
   }
   function renderTrend() {
     $("#attendance-trend").innerHTML = summary.days.length ? `<div class="trend-list">${summary.days.map(d => `<div class="trend-row"><span>${dateLabel(d.date)}</span><div class="trend-bar" role="img" aria-label="${d.present} present, ${d.late} late, ${d.absent} absent, ${d.excused} excused"><span style="width:${d.attendance || 0}%"></span></div><strong>${percent(d.attendance)}</strong><small>${d.attended} / ${d.expected}</small></div>`).join("")}</div><p class="analysis-footnote">Present and Late count as attended. Excused is excluded from the attendance rate.</p>` : empty("No saved attendance in this selection.");
@@ -125,8 +156,9 @@ import {attachArchives} from './archives.js';
     $("#more-students").setAttribute("aria-expanded", String(showAllStudents));
     $("#analysis-students").innerHTML = visible.length ? visible.map(s=>{
       const signal = TeachingAnalysis.signal(s);
-      return `<tr class="${s.id === selectedStudent ? "is-selected" : ""}"><td class="student-cell"><button class="student-analysis-link" data-student="${escape(s.id)}" aria-haspopup="dialog" aria-controls="student-detail">${escape(s.name)} <span aria-hidden="true">→</span></button><small>${escape(studentGroups(s))}${s.archived ? ' · Archived history' : ''}</small></td><td data-label="Attendance">${percent(s.attendance)}<small>${s.count ? s.attended + " / " + s.expected + " expected · " + s.late + " late · " + s.excused + " excused" : "No saved records"}</small></td><td data-label="Absences">${s.count ? s.absent : '—'}</td><td data-label="Points"><span class="points-number ${s.points < 0 ? 'is-negative' : ''}">${s.count ? signed(s.points) : '—'}</span></td><td data-label="Notes">${s.count ? s.notes : '—'}</td><td class="signal-cell" data-label="Review signal"><span class="analysis-signal ${signal.flagged ? 'needs-attention' : ''}">${signal.label}</span>${s.count && s.count < 3 ? '<small>Limited history</small>' : ''}</td></tr>`;
-    }).join("") : '<tr class="empty-row"><td colspan="6">' + empty(summary.students.length ? "No students match your filters. Try another name or choose All students." : "No students in this group and period.") + '</td></tr>';
+      const qCell = s.quarter ? (s.quarter.complete ? `<strong>${s.quarter.rounded}/${s.quarter.totalMax || 100} · Grade ${s.quarter.grade}</strong>` : `<small>Pending</small>`) : '—';
+      return `<tr class="${s.id === selectedStudent ? "is-selected" : ""}"><td class="student-cell"><button class="student-analysis-link" data-student="${escape(s.id)}" aria-haspopup="dialog" aria-controls="student-detail">${escape(s.name)} <span aria-hidden="true">→</span></button><small>${escape(studentGroups(s))}${s.archived ? ' · Archived history' : ''}</small></td><td data-label="Attendance">${percent(s.attendance)}<small>${s.count ? s.attended + " / " + s.expected + " expected · " + s.late + " late · " + s.excused + " excused" : "No saved records"}</small></td><td data-label="Absences">${s.count ? s.absent : '—'}</td><td data-label="Points"><span class="points-number ${s.points < 0 ? 'is-negative' : ''}">${s.count ? signed(s.points) : '—'}</span></td><td data-label="Quarter">${qCell}</td><td data-label="Notes">${s.count ? s.notes : '—'}</td><td class="signal-cell" data-label="PEDTECH signal"><span class="analysis-signal ${signal.flagged ? 'needs-attention' : ''}">${escape(signal.label)}</span>${s.count && s.count < 3 ? '<small>Limited history</small>' : ''}</td></tr>`;
+    }).join("") : '<tr class="empty-row"><td colspan="7">' + empty(summary.students.length ? "No students match your filters. Try another name or choose All students." : "No students in this group and period.") + '</td></tr>';
     document.querySelectorAll("[data-student]").forEach(button=>button.addEventListener("click",()=>{selectedStudent=button.dataset.student;renderDetail(true);}));
   }
   function renderDetail(open) {
@@ -139,7 +171,10 @@ import {attachArchives} from './archives.js';
       : signal.label + ". " + quantity(student.absent, "absence") + " in " + quantity(student.expected, "recorded meeting") + ". " +
         quantity(student.positive, "positive participation mark") + " and " + quantity(student.negative, "noise mark") + ". " +
         (student.count < 3 ? "Limited history: a pattern cannot be established from these records." : "Review the dated notes for context.");
-    $("#student-detail-body").innerHTML = `<div class="individual-insight"><strong>From saved records</strong><p>${escape(insight)}</p></div><div class="student-mini-metrics">${metric("Attendance",percent(student.attendance),quantity(student.absent,"absence"))}${metric("Points",student.count ? signed(student.points) : '—',student.positive + " positive · " + student.negative + " noise marks")}${metric("Notes",student.count ? student.notes : '—',"Teacher observations")}</div><h3 class="timeline-title">Meeting history</h3>` + (student.records.length ? `<div class="student-timeline">${student.records.map(r=>`<article><div><strong>${dateLabel(r.date)}</strong><span>${escape(groupName(r.classId))} · <span class="attendance-status is-${escape(r.attendance)}">${escape(r.attendance)}</span> · ${signed(TeachingAnalysis.score(r))} points</span></div><p>${escape(r.note || "No student note for this meeting.")}</p></article>`).join("")}</div>` : empty("No saved student records in this period."));
+    const skillsHtml = student.skills?.length
+      ? `<h3 class="timeline-title">Skill mastery (Term ${summary.term || 1})</h3><div class="trend-list">${student.skills.map(sk => `<div class="trend-row"><span>${escape(sk.skill)}</span><div class="trend-bar"><span class="${sk.percentage < 60 ? 'is-low' : sk.percentage >= 85 ? 'is-high' : ''}" style="width:${Math.min(100, Math.round(sk.percentage || 0))}%"></span></div><strong>${percent(sk.percentage)}</strong><small>${sk.earned}/${sk.max}</small></div>`).join("")}</div>`
+      : '';
+    $("#student-detail-body").innerHTML = `<div class="individual-insight"><strong>From saved records</strong><p>${escape(insight)}</p></div><div class="student-mini-metrics">${metric("Attendance",percent(student.attendance),quantity(student.absent,"absence"))}${metric("Points",student.count ? signed(student.points) : '—',student.positive + " positive · " + student.negative + " noise marks")}${metric("Quarter",student.quarter?.complete ? `Grade ${student.quarter.grade}` : '—',student.quarter?.complete ? `${student.quarter.rounded}/${student.quarter.totalMax || 100}` : (student.quarter?.reason || 'No term marks'))}</div>${skillsHtml}<h3 class="timeline-title">Meeting history</h3>` + (student.records.length ? `<div class="student-timeline">${student.records.map(r=>`<article><div><strong>${dateLabel(r.date)}</strong><span>${escape(groupName(r.classId))} · <span class="attendance-status is-${escape(r.attendance)}">${escape(r.attendance)}</span> · ${signed(TeachingAnalysis.score(r))} points</span></div><p>${escape(r.note || "No student note for this meeting.")}</p></article>`).join("")}</div>` : empty("No saved student records in this period."));
     if (open && !panel.open) {panel.showModal();$("#close-student-detail").focus({preventScroll:true});}
   }
   function noteText(note) {
