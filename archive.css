@@ -76,3 +76,39 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.restore-dialog {
+  width: min(720px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: 16px;
+}
+
+.restore-options, .restore-options fieldset {
+  display: grid;
+  gap: 12px;
+  margin-block: 12px;
+  min-width: 0;
+}
+
+.restore-options fieldset[hidden] { display: none; }
+
+.restore-options label:not(.restore-check) {
+  display: grid;
+  gap: 4px;
+}
+
+.restore-options select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.restore-check {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.restore-conflicts { color: var(--danger, #992524); }
+.restore-dialog details { margin-block: 8px; }
+.restore-dialog .archive-card { margin-block: 12px; }

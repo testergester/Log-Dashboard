@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
+const {fixtureSheets} = require('./restore-sheets-fixture');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -8,89 +8,43 @@ const { test } = require('node:test');
 const backend = (name) => fs.readFileSync(path.join(__dirname, '..', 'AppsScript', name + '.gs'), 'utf8');
 
 function fixture() {
-  const tabs = new Map();
   let verificationFailure = false, removalFailure = false, lostResponse = false, modifiedDuringCopy = false;
-  let committed = 0;
-  function add(title, data = []) {
-    const sheetId = tabs.size + 1;
-    const sheet = {
-      data,
-      getName: () => title,
-      getSheetId: () => sheetId,
-      getLastRow: () => data.length,
-      getLastColumn: () => data.reduce((width, row) => Math.max(width, row.length), 0),
-      getRange(row, col, height = 1, width = 1) {
-        const get = (display) => Array.from({ length: height }, (_, i) =>
-          Array.from({ length: width }, (_, j) => {
-            const value = data[row + i - 1]?.[col + j - 1] ?? '';
-            if (display && verificationFailure && title.startsWith('Archive ') && row === 1 && height > 2 && i === 2 && j === 0) return 'Corrupted';
-            return display ? String(value) : value;
-          }));
-        return { getDisplayValues: () => get(true), getValues: () => get(false) };
-      },
-    };
-    tabs.set(title, sheet);
-    return sheet;
-  }
-  const spreadsheet = {
-    getSheetByName: (title) => tabs.get(title),
-    getSheets: () => [...tabs.values()],
-    getId: () => 'fixture',
-  };
+  let committed = 0, restoreResponseLost = false, clock = '2026-12-01 12:00:00';
+  const archiveCompletion = (requests, findId) => requests.some(request =>
+    request.updateCells?.start.rowIndex === 0 && findId(request.updateCells.start.sheetId)?.getName().startsWith('Archive '));
+  const {tabs, book: spreadsheet, add, Sheets, Utilities} = fixtureSheets({
+    display(name, y, x) {
+      if (verificationFailure && name.startsWith('Archive ') && y === 3 && x === 1) return 'Corrupted';
+    },
+    valuesUpdated() {
+      if (modifiedDuringCopy) tabs.get('LessonLogs').data[1][7] = 'Edited during the copy';
+    },
+    batchStart(requests, findId) {
+      if (removalFailure && archiveCompletion(requests, findId)) throw new Error('Atomic operation rejected');
+    },
+    batchEnd(requests, findId) {
+      if (restoreResponseLost && requests.some(request => request.updateCells?.rows.some(row =>
+        row.values[1]?.userEnteredValue?.stringValue === 'Restore'))) {
+        restoreResponseLost = false;
+        throw new Error('Connection interrupted after the restore batch');
+      }
+      if (!archiveCompletion(requests, findId)) return;
+      committed++;
+      if (lostResponse) throw new Error('Connection interrupted after the atomic batch');
+    },
+  });
   const context = vm.createContext({
     SpreadsheetApp: { openById: () => spreadsheet },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    Utilities: {
-      getUuid: crypto.randomUUID,
-      computeDigest: (_, value) => crypto.createHash('sha256').update(value).digest(),
-      DigestAlgorithm: { SHA_256: 'sha256' },
-      base64EncodeWebSafe: (value) => Buffer.from(value).toString('base64url'),
-    },
-    Sheets: { Spreadsheets: {
-      Values: {
-        get(_, address) {
-          const [, title, end] = /^'(.*)'!A1(?::[A-Z]+(\d+))?$/.exec(address);
-          const count = Number(end || 1);
-          const sheet = tabs.get(title);
-          return { values: sheet.getRange(1, 1, count, end ? sheet.getLastColumn() : 1).getDisplayValues() };
-        },
-        update({ values }, _, address) {
-        const [, title, start] = /^'(.*)'!A(\d+)$/.exec(address);
-        const sheet = tabs.get(title);
-        values.forEach((row, index) => { sheet.data[Number(start) + index - 1] = [...row]; });
-        if (modifiedDuringCopy) tabs.get('LessonLogs').data[1][7] = 'Edited during the copy';
-      } },
-      batchUpdate({ requests }) {
-        if (removalFailure && !requests[0].addSheet) throw new Error('Atomic operation rejected');
-        return { replies: requests.map((request) => {
-          if (request.addSheet) {
-            const sheet = add(request.addSheet.properties.title);
-            return { addSheet: { properties: { sheetId: sheet.getSheetId() } } };
-          }
-          const command = request.deleteDimension || request.updateCells;
-          const range = command.range || command.start;
-          const sheet = [...tabs.values()].find((tab) => tab.getSheetId() === range.sheetId);
-          if (request.deleteDimension) sheet.data.splice(range.startIndex, range.endIndex - range.startIndex);
-          else command.rows.forEach((row, index) => {
-            row.values.forEach(({ userEnteredValue: value }, column) => {
-              sheet.data[range.rowIndex + index][range.columnIndex + column] = value.stringValue ?? value.boolValue;
-            });
-          });
-          if (command.start?.rowIndex === 0 && sheet.getName().startsWith('Archive ')) {
-            committed++;
-            if (lostResponse) throw new Error('Connection interrupted after the atomic batch');
-          }
-          return {};
-        }) };
-      },
-    } },
+    Utilities, Sheets,
   });
-  for (const name of ['AppsScript', 'Sheets', 'Validation', 'Mpr', 'Attendance', 'ClassesAndLogs', 'DashboardData', 'ArchiveMprModel', 'DateRangeArchive']) {
+  for (const name of ['AppsScript', 'Sheets', 'Validation', 'Mpr', 'Attendance', 'ClassesAndLogs', 'DashboardData', 'ArchiveMprModel',
+    'DateRangeArchive', 'RestoreStore', 'Restore', 'RestoreRecords', 'RestoreSchedule', 'TimetableImport']) {
     vm.runInContext(backend(name), context, { filename: name });
   }
   Object.assign(context, {
-    spreadsheet_: () => spreadsheet, today_: () => '2026-12-01',
-    timestamp_: () => '2026-12-01 12:00:00', refreshWeeklyView_: () => {},
+    spreadsheet_: () => spreadsheet, today_: () => clock.slice(0, 10),
+    timestamp_: () => clock, refreshWeeklyView_: () => {},
   });
   const config = vm.runInContext('DASHBOARD', context);
   const log = (date, group = '8A') => [group, date, group, 'English', '09:00', '09:45', '1',
@@ -116,6 +70,7 @@ function fixture() {
   } });
   const browse = (id, category, query) => context.archiveBrowser_({ id, category, query });
   return { tabs, context, preview, browse, commit: (plan) => context.archiveCommit_(plan),
+    setClock(value) { clock = value; }, lostRestore() { restoreResponseLost = true; },
     archives: () => context.archiveBrowser_({}), committed: () => committed,
     verificationFailure: (value) => { verificationFailure = value; },
     removalFailure: (value) => { removalFailure = value; },
@@ -205,4 +160,174 @@ test('retries are safe before and after the atomic removal', () => {
 
 test('the backend and browser use the same MPR model', () => {
   assert.equal(backend('ArchiveMprModel'), fs.readFileSync(path.join(__dirname, '..', 'mpr-model.js'), 'utf8'));
+});
+
+function octoberFixture(remove = ['Logs', 'MPR']) {
+  const f = fixture();
+  const logs = f.tabs.get('LessonLogs').data;
+  logs[1][1] = '2026-10-28';
+  logs[1].push({userEnteredValue: {formulaValue: '=N2+$C$1'}, relative: '=RC[-2]+R1C3', display: '3'});
+  logs[0].push('Custom calculation');
+  f.tabs.get('AttendanceChecklists').data[1][1] = '2026-10-28';
+  f.tabs.get('StudentMeetingRecords').data[1][1] = '2026-10-28';
+  const mpr = f.tabs.get('MprRecords').data;
+  mpr[1][0] = 'lesson|8A|2026-10-28';
+  mpr[1][2] = mpr[1][2].replace('2026-11-30', '2026-10-28');
+  mpr[2][0] = 'answer|2026-10|actual';
+  const archive = f.commit(f.preview(remove, {from: '2026-10-01', to: '2026-10-31', name: 'October 2026'}));
+  f.setClock('2026-12-03 13:00:00');
+  return Object.assign(f, {
+    archive,
+    restore: (mode, selections = {}) => f.context.restorePreview_({kind: 'Archive', source: archive.id, options: {mode, ...selections}}),
+    apply: preview => f.context.restoreCommit_(preview),
+  });
+}
+
+test('October restore appends typed records, keeps new classes and students, and reopens the meeting and MPR once', () => {
+  const f = octoberFixture();
+  const timetable = f.tabs.get('Timetable').data;
+  timetable[1][7] = false;
+  timetable.push(['new-id', 'New class', 'English', 1, '11:00', '11:45', '', true]);
+  const roster = f.tabs.get('Students').data;
+  roster.push(['new-student', 'New Student', '', 'new-id']);
+  const choices = f.context.restoreArchiveChoices_({source: f.archive.id});
+  assert.equal(choices.from, '2026-10-01');
+  assert.equal(choices.current.some(row => row.id === 'new-id'), true);
+  const preview = f.restore('history');
+  assert.ok(preview.canCommit);
+  f.lostRestore();
+  assert.throws(() => f.apply(preview), /interrupted/);
+  const receipt = f.apply(preview);
+  assert.equal(receipt.changed, 5);
+  const logRows = f.tabs.get('LessonLogs').data;
+  assert.equal(logRows[1][1], '2026-12-01');
+  assert.equal(logRows[2][1], '2026-10-28');
+  assert.equal(logRows[2][7], '=a saved literal note');
+  assert.equal(logRows[2][15].userEnteredValue.formulaValue, '=N3+$C$1');
+  assert.equal(timetable.at(-1)[0], 'new-id');
+  assert.equal(roster.at(-1)[0], 'new-student');
+  const dashboard = f.context.loadDashboard_(true);
+  assert.equal(dashboard.archivedMeetings.length, 0);
+  assert.equal(dashboard.mprArchiveEvidence.closedMpr.length, 0);
+  assert.equal(dashboard.studentRecords.filter(row => row.date === '2026-10-28').length, 1);
+  assert.equal(dashboard.mprRecords.filter(row => row.key === 'lesson|8A|2026-10-28').length, 1);
+  assert.equal(f.restore('history').canCommit, false);
+});
+
+test('current classes mode requires an explicit ID match and retains historical class IDs', () => {
+  const f = octoberFixture(['Logs']);
+  const timetable = f.tabs.get('Timetable').data;
+  timetable[1][7] = false;
+  timetable.push(['new-id', '8A', 'English', 1, '12:00', '12:45', '', true]);
+  assert.equal(f.restore('current').canCommit, false);
+  const mapped = f.restore('current', {mapped: [['8A', 'new-id']]});
+  assert.ok(mapped.canCommit);
+  f.apply(mapped);
+  assert.equal(f.tabs.get('LessonLogs').data.at(-1)[0], '8A');
+  assert.equal(f.tabs.get('AttendanceChecklists').data.at(-1)[0], '8A');
+  assert.equal(timetable.at(-1)[0], 'new-id');
+});
+
+test('selected student restore requires a valid active destination and preserves another current assignment', () => {
+  const f = octoberFixture(['Students', 'Logs']);
+  const timetable = f.tabs.get('Timetable').data;
+  timetable[1][7] = false;
+  timetable.push(['new-id', 'New class', 'English', 1, '11:00', '11:45', '', true]);
+  assert.match(f.restore('students', {students: [['s1', '8A']]}).conflicts[0].message, /Choose an active class/);
+  f.apply(f.restore('students', {students: [['s1', 'new-id']]}));
+  assert.equal(f.tabs.get('Students').data.at(-1)[3], 'new-id');
+  const roster = f.tabs.get('ClassStudents').data;
+  assert.equal(roster.at(-1)[0], 'new-id');
+  assert.equal(roster.at(-1)[2], '2026-12-03');
+  timetable[1][7] = true;
+  const repeat = f.restore('students', {students: [['s1', '8A']]});
+  assert.equal(repeat.canCommit, false);
+  assert.ok(repeat.changes.some(change => change.action === 'Keep current assignment'));
+});
+
+test('selected slots can coexist with a new timetable and detect an overlap', () => {
+  const f = octoberFixture(['Logs']);
+  const timetable = f.tabs.get('Timetable').data;
+  timetable[1][7] = false;
+  timetable.push(['new-id', 'New class', 'English', 1, '09:15', '10:00', '', true]);
+  const slots = f.context.restoreArchiveChoices_({source: f.archive.id}).slots;
+  const id = slots.find(slot => slot.label.startsWith('8A')).id;
+  assert.match(f.restore('slots', {slots: [id]}).conflicts[0].message, /overlaps/);
+  timetable.at(-1)[4] = '11:00';
+  timetable.at(-1)[5] = '11:45';
+  f.apply(f.restore('slots', {slots: [id]}));
+  assert.equal(timetable[1][7], true);
+  assert.equal(timetable.at(-1)[7], true);
+  assert.ok(f.context.loadDashboard_().archivedMeetings.length);
+});
+
+test('full rollback can keep one class roster and replace another, with past records retained', () => {
+  const f = octoberFixture(['Logs']);
+  const timetable = f.tabs.get('Timetable').data;
+  timetable[1][4] = '11:00';
+  timetable[1][5] = '11:45';
+  timetable.push(['new-id', 'New class', 'English', 3, '11:00', '11:45', '', true]);
+  const roster = f.tabs.get('ClassStudents').data, students = f.tabs.get('Students').data;
+  roster[1][3] = '2026-12-01';
+  roster[1][4] = false;
+  roster.push(['8A', 'keep', '2026-12-02', '', true], ['9A', 'replace', '2026-12-03', '', true]);
+  students.push(['keep', 'Keep Student', '', '8A'], ['replace', 'Replace Student', '', '9A']);
+  const preview = f.restore('rollback', {rosters: [['8A', 'keep'], ['9A', 'replace']]});
+  assert.equal(preview.conflicts.length, 0);
+  f.apply(preview);
+  assert.ok(timetable.some(row => row[0] === '8A' && row[4] === '09:00' && row[7] === 'true'));
+  assert.equal(timetable.find(row => row[0] === 'new-id')[7], false);
+  assert.equal(roster.find(row => row[1] === 'keep')[4], true);
+  assert.deepEqual(roster.find(row => row[1] === 'replace').slice(3, 5), ['2026-12-03', false]);
+  assert.equal(students.some(row => row[0] === 'replace'), true);
+  assert.equal(roster.at(-1)[1], 's1');
+  assert.equal(f.tabs.get('LessonLogs').data[1][1], '2026-12-01');
+});
+
+test('stale previews and conflicting records cannot replace current data or split linked attendance', () => {
+  const f = octoberFixture(['Logs']);
+  const preview = f.restore('history');
+  f.tabs.get('LessonLogs').data[1][7] = 'New December note';
+  assert.throws(() => f.apply(preview), /changed after the preview/);
+  const data = f.tabs.get('LessonLogs').data;
+  data.push(['8A', '2026-10-28', '8A', 'English']);
+  const conflict = f.restore('history');
+  assert.equal(conflict.canCommit, false);
+  assert.equal(conflict.conflicts[0].key, 'meeting:["8A","2026-10-28"]');
+  assert.equal(f.restore('history', {excluded: [conflict.conflicts[0].key]}).canCommit, false);
+  assert.equal(f.tabs.get('AttendanceChecklists').data.length, 2);
+});
+
+test('import undo restores previous active slots and keeps historical records for retired import classes', () => {
+  const f = fixture(), context = f.context;
+  const timetable = f.tabs.get('Timetable');
+  const slots = [
+    {day: 'Mon', shift: 'Morning', periodNumber: 3, classGroup: '8A', startTime: '10:00', endTime: '10:45'},
+    {day: 'Wed', shift: 'Morning', periodNumber: 1, classGroup: 'New class', startTime: '08:00', endTime: '08:45'},
+  ];
+  const request = {slots, revision: context.timetableRevision_(timetable), operationId: 'bfb28f83-a084-4eef-8122-412ae0584fd4'};
+  const result = context.replaceTimetable_(request);
+  assert.equal(result.id, request.operationId);
+  assert.equal(context.replaceTimetable_(request).id, result.id);
+  assert.equal(context.restoreImportHistory_().length, 1);
+  const newGroup = timetable.data.at(-1)[0];
+  f.tabs.get('LessonLogs').data.push([newGroup, '2026-12-02', 'New class']);
+  const students = f.tabs.get('Students').data;
+  students.push(['new-student', 'New student', '', newGroup]);
+  const preview = () => context.restorePreview_({kind: 'Import', source: result.id});
+  assert.match(preview().conflicts[0].message, /still has students assigned/);
+  students.pop();
+  timetable.data[1][4] = '11:00';
+  assert.match(preview().conflicts[0].message, /was edited/);
+  timetable.data[1][4] = '10:00';
+  const undo = preview();
+  assert.ok(undo.canCommit);
+  assert.ok(undo.changes.some(change => change.action === 'Keep historical records'));
+  const receipt = context.restoreCommit_(undo);
+  assert.equal(context.restoreCommit_(undo).id, receipt.id);
+  assert.equal(timetable.data[1][4], '09:00');
+  assert.equal(timetable.data[2][7], 'true');
+  assert.equal(timetable.data.at(-1)[7], false);
+  assert.equal(f.tabs.get('LessonLogs').data.at(-1)[0], newGroup);
+  assert.equal(context.restoreImportHistory_()[0].undone, true);
 });

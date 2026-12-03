@@ -2,13 +2,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const crypto = require('node:crypto');
+const {fixtureSheets} = require('./restore-sheets-fixture');
 const path = require('node:path');
 const root = path.join(__dirname,'..');
 const context = vm.createContext({});
 const load = name => vm.runInContext(fs.readFileSync(path.join(root,name),'utf8'),context);
 load('timetable-model.js');
-for (const file of ['AppsScript','Sheets','ClassesAndLogs','Validation','TimetableImport']) load('AppsScript/' + file + '.gs');
+for (const file of ['AppsScript','Sheets','ClassesAndLogs','Validation','DateRangeArchive','TimetableImport','RestoreStore','RestoreSchedule','Restore','RestoreRecords']) load('AppsScript/' + file + '.gs');
 
 test('normalization preserves empty columns, bells, custom times and the first nonoverlapping slot', async () => {
   const {tagTable} = await import('../timetable-extract.mjs');
@@ -34,30 +34,28 @@ test('two shifts expand and shrink to exact weekly end times',() => {
 
 test('upgrade and approval preserve physical columns, formulas, identities, and prevent stale replacement',() => {
   const headers = ['Room','Class ID','Weekday','Extra formula','Start time','End time','Active','Class name','Subject','Updated at','Additional meetings JSON'];
-  const data = [headers.slice(),['101','old-id',1,'=1+2','08:00','08:45',true,'9B','Math','old','[]']];
   let locked = false, batches = 0;
-  const sheet = {
-    getLastColumn:() => data[0].length,getLastRow:() => data.length,getMaxRows:() => 200,getMaxColumns:() => 26,
-    getRange(r,c,h,w) {
-      const read = fn => Array.from({length:h},(_,i) => Array.from({length:w},(_,j) => fn(data[r-1+i]?.[c-1+j] ?? '')));
-      return {getValues:() => read(v => v === '=1+2' ? 3 : v),getDisplayValues:() => read(v=>String(v)),
-        getFormulas:() => read(v=>v === '=1+2' ? v : ''),setValues(values) {
-          assert.ok(locked);
-          if (r>1) batches++;
-          values.forEach((row,i) => row.forEach((v,j) => { (data[r-1+i] ||= [])[c-1+j] = v; }));
-        }};
-    }
-  };
-  Object.assign(context,{spreadsheet_:() => ({getSheetByName:() => sheet}),archiveHash_:obj=>JSON.stringify(obj),
+  const {book, add, Sheets, Utilities} = fixtureSheets({
+    batchEnd(requests) {
+      if (requests.some(request => request.updateCells?.start.sheetId === sheet.getSheetId())) {
+        assert.ok(locked);
+        batches++;
+      }
+    },
+  });
+  const formula = {userEnteredValue: {formulaValue: '=1+2'}, display: '3', raw: 3};
+  const data = [headers.slice(),['101','old-id',1,formula,'08:00','08:45',true,'9B','Math','old','[]']];
+  const sheet = add('Timetable', data);
+  Object.assign(context,{spreadsheet_: () => book, Sheets, Utilities,
     LockService:{getScriptLock:() => ({waitLock(){assert.equal(locked,false);locked=true;},releaseLock(){locked=false;}})},
-    timestamp_:()=>'today', Utilities:{getUuid:crypto.randomUUID}, SpreadsheetApp:{flush(){}}, refreshWeeklyView_:()=>{}});
+    timestamp_:()=>'2026-12-03 12:00:00', SpreadsheetApp:{flush(){}}, refreshWeeklyView_:()=>{}});
   const revision = context.timetableRevision_(sheet);
   assert.equal(context.timetableClass_(context.timetableRows_(sheet)[0]).shift,'Morning');
   const slots = context.normalizeTimetableSlots([{classGroup:'9B',day:'Mon',periodNumber:1},
     {day:'Sat',startTime:'13:15',endTime:'14:00',type:'eca',classGroup:'Club'}]);
   const result = context.replaceTimetable_({slots,revision});
   assert.equal(result.classes.length,2);assert.equal(result.classes[0].id,'old-id');assert.equal(result.classes[1].shift,'Afternoon');
-  assert.deepEqual(data[0].slice(0,headers.length),headers);assert.equal(data[1][3],'=1+2');assert.equal(batches,1);
+  assert.deepEqual(data[0].slice(0,headers.length),headers);assert.equal(data[1][3].userEnteredValue.formulaValue,'=1+2');assert.equal(batches,1);
   assert.throws(()=>context.replaceTimetable_({slots,revision}),/changed/);
   const width = data[0].length;context.ensureTimetableSheetSchema(sheet);assert.equal(data[0].length,width);
   assert.equal(locked,false);

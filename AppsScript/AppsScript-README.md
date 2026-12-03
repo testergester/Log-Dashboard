@@ -39,6 +39,14 @@ Read-only preview and browsing do not create archive tabs. An archive request ve
 
 Use test data to verify **Logs** removal while keeping students and MPR, a partial-month preview, and browsing after completion before running the real archive.
 
+## In-app restore
+
+Deploy the `Restore`, `RestoreStore`, `RestoreRecords` and `RestoreSchedule` script files together with the updated dispatcher, date-range archive and timetable importer. The restore uses the existing Sheets v4 service. The first restorable archive or timetable import creates `Restore History` in the dashboard spreadsheet. This tab contains operation receipts and the verified source data used by restore. The frontend expects the updated backend once it offers Restore or Import history.
+
+Open **Archive → Saved archives → Restore records** to restore historical records for all or matched classes, bring back selected students, add earlier timetable slots, or roll back the timetable and selected class rosters. For each roster in a rollback, choose whether to keep or end newer memberships. Roster replacements take effect on the restore date. The archive shows the capture date for its timetable and roster. Older archives and snapshot-only archives can still be browsed.
+
+Open **Upload timetable → Import history → Undo import** to review the changes made by a recorded import. Preview and confirm to apply the changes to Google Sheets. A saved receipt makes the same confirmation safe to retry. Where a preview identifies a newer conflicting record, leave that record archived or review the affected Sheet row before creating another preview.
+
 ## Monthly Performance Report update
 
 For an existing dashboard, open its Google Sheet and choose **Extensions → Apps Script**.

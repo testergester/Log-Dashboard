@@ -92,6 +92,7 @@ globalThis.DashboardArchive = (() => {
         card.append(element("p", meta.options.remove.length
           ? "Removal selected for " + meta.options.remove.join(", ") : "Snapshot only"));
         card.append(button("Browse archive", () => browse(meta.id, "Logs")));
+        if (meta.restorable) card.append(button("Restore records", () => DashboardRestore.openArchive(meta.id)));
       } else {
         card.append(element("p", "Copy pending verification."));
         card.append(button("Resume archive", () => commit(meta)));

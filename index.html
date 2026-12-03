@@ -17,13 +17,14 @@
   <script src="./mpr-ui.js?v=fbd8d8784e63" defer></script>
   <script src="./lesson-studio.js?v=f2e5775eb2d5" defer></script>
   <script src="./timetable-model.js?v=bb76f2ffe826" defer></script>
-  <script src="./script.js?v=e7a9299fdf3b" defer></script>
+  <script src="./script.js?v=0a8c63b4d6b2" defer></script>
   <link rel="stylesheet" href="./folio.css?v=8635330a0c8e" id="folio-styles" disabled>
-  <script src="./timetable-import.js?v=c539433daad0" defer></script>
+  <script src="./timetable-import.js?v=75268a3fcd36" defer></script>
   <script src="./folio.js?v=656edd030e81" defer></script>
-  <link rel="stylesheet" href="./archive.css?v=134dc5f80342">
-  <script src="./archive.js?v=550e0ad11ee2" defer></script>
-  <meta name="dashboard-version" content="e7a9299fdf3b">
+  <link rel="stylesheet" href="./archive.css?v=f05a048c97c8">
+  <script src="./archive.js?v=599950034efa" defer></script>
+  <script src="./restore.js?v=5e2ac69cdb48" defer></script>
+  <meta name="dashboard-version" content="0a8c63b4d6b2">
 </head>
 <body>
   <section id="week-preview" class="week-preview" role="region" aria-labelledby="week-preview-title" hidden>
@@ -298,7 +299,7 @@
     </form>
   </dialog>
   <dialog id="timetable-import-dialog" aria-labelledby="import-title">
-    <header class="dialog-heading"><h2 id="import-title">Import timetable</h2><button type="button" class="button button-quiet" id="import-cancel">Cancel</button></header>
+    <header class="dialog-heading"><h2 id="import-title">Import timetable</h2><div class="archive-actions"><button type="button" class="button button-quiet" id="import-history">Import history</button><button type="button" class="button button-quiet" id="import-cancel">Cancel</button></div></header>
     <div id="import-inputs">
       <p>Choose a timetable or paste its rows. DeepSeek reads the schedule text. You can review each class before saving.</p>
       <label for="import-file">Timetable file</label><input type="file" id="import-file" accept=".pdf,.png,.jpg,.jpeg,.csv,.txt,.json">
@@ -311,6 +312,11 @@
       <p>Saving replaces the active weekly timetable with the classes listed here.</p>
       <button type="button" class="button button-primary" id="import-save">Approve &amp; Save</button>
     </section>
+  </dialog>
+  <dialog id="restore-dialog" class="restore-dialog" aria-labelledby="restore-title">
+    <header class="dialog-heading"><h2 id="restore-title">Restore records</h2><button type="button" class="button button-quiet" id="restore-close">Close</button></header>
+    <p id="restore-message" role="status" aria-live="polite"></p>
+    <div id="restore-content"></div>
   </dialog>
   <dialog id="class-dialog" aria-labelledby="class-dialog-title">
     <form id="class-form" class="class-form">

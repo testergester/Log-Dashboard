@@ -97,6 +97,10 @@ function doPost(e) {
       case 'extractTimetable': requireSession_(request); data = extractTimetable_(request); break;
       case 'timetableRevision': requireSession_(request); data = {revision:timetableRevision_(spreadsheet_().getSheetByName(DASHBOARD.timetable))}; break;
       case 'replaceTimetable': requireSession_(request); data = replaceTimetable_(request); break;
+      case 'restoreImportHistory': requireSession_(request); data = restoreImportHistory_(); break;
+      case 'restoreArchiveChoices': requireSession_(request); data = restoreArchiveChoices_(request); break;
+      case 'restorePreview': requireSession_(request); data = restorePreview_(request); break;
+      case 'restoreCommit': requireSession_(request); data = restoreCommit_(request); break;
       case 'archivePreview': requireSession_(request); data = archivePreview_(request); break;
       case 'archiveCommit': requireSession_(request); data = archiveCommit_(request); break;
       case 'archiveBrowse': requireSession_(request); data = archiveBrowser_(request); break;

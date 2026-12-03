@@ -42,7 +42,7 @@ const { chromium } = require('playwright');
             return route.fulfill({json: {ok: false, requestId: request.requestId, error: 'Fixture network interruption'}});
           }
           assert.deepEqual(request.options.remove, ['Logs']);
-          data = archive = {id: request.id, digest: request.digest, status: 'Complete',
+          data = archive = {id: request.id, digest: request.digest, status: 'Complete', restorable: true,
             options: {...request.options, name: 'November rollover'}, sheet: 'Archive fixture', created: '2026-12-01 08:00:00',
             counts: {Students: {saved: 1, removed: 0, deactivated: 0}, LessonLogs: {saved: 1, removed: 1, deactivated: 0}}};
         } else if (request.action === 'archiveBrowse') {
@@ -52,6 +52,22 @@ const { chromium } = require('playwright');
             : ['Students', 'Students', '', '', 's1', 'Student One'];
           data = {rows: [row], headers: {LessonLogs: ['Class ID', 'Lesson date', 'Class name', 'Subject', '', '', '', 'Notes'],
             Students: ['Student ID', 'Name']}, total: 1};
+        } else if (request.action === 'restoreArchiveChoices') {
+          const old = {id: '8A', name: '8A'};
+          data = {name: 'November rollover', from: '2026-11-01', to: '2026-11-30', created: '2026-12-01',
+            current: [{id: '9A', name: '9A'}], groups: [old], scheduled: [old],
+            students: [{id: 's1', name: 'Student One', group: '8A'}], slots: [{id: '2:0', label: '8A Monday 09:00'}], mpr: []};
+        } else if (request.action === 'restoreImportHistory') {
+          data = [{id: 'import-fixture', created: '2026-12-02', count: 3, undone: false}];
+        } else if (request.action === 'restorePreview') {
+          const conflict = request.kind === 'Archive' && request.options.mode === 'history' && !request.options.excluded.length;
+          data = {id: 'restore-fixture', source: request.source, kind: request.kind, options: request.options,
+            timestamp: '2026-12-03 08:00:00', digest: 'test-digest', canCommit: !conflict,
+            conflicts: conflict ? [{key: 'a-conflict', message: 'This lesson already has a different log.', skippable: true}] : [],
+            changes: [{action: 'Restore', tab: 'LessonLogs', record: '8A · 2026-11-30'}]};
+        } else if (request.action === 'restoreCommit') {
+          assert.equal(request.digest, 'test-digest');
+          data = {changed: 1, warning: ''};
         } else {
           throw new Error('Unexpected request ' + request.action);
         }
@@ -100,16 +116,65 @@ const { chromium } = require('playwright');
       await dialog.locator('summary').filter({hasText: '2026-11-30'}).click();
       await dialog.getByText('Fixture lesson', {exact: true}).waitFor();
       await dialog.getByLabel('Search by date, group or record text').fill('8A');
-      await dialog.getByRole('button', {name: 'Search', exact: true}).click();
-      await page.waitForResponse((response) => response.request().postDataJSON()?.query === '8A');
+      await Promise.all([
+        page.waitForResponse(response => response.request().postDataJSON()?.query === '8A'),
+        dialog.getByRole('button', {name: 'Search', exact: true}).click(),
+      ]);
       await dialog.getByRole('button', {name: 'Students', exact: true}).click();
       await dialog.getByText(/Student One/).first().waitFor();
       await dialog.locator('summary').click();
       await dialog.getByText('Student One', {exact: true}).waitFor();
       assert.equal(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+      await dialog.getByRole('button', {name: 'Saved archives'}).click();
+      await dialog.getByRole('button', {name: 'Restore records'}).click();
+      const restore = page.getByRole('dialog', {name: 'Restore records'});
+      const mode = restore.getByLabel('Restore option');
+      await mode.waitFor();
+      assert.deepEqual(await mode.locator('option').evaluateAll(options => options.map(option => option.value)),
+        ['history', 'current', 'students', 'slots', 'rollback']);
+      const previewRestore = () => restore.getByRole('button', {name: 'Preview restore'}).click();
+      await previewRestore();
+      await restore.getByText(/different log/).waitFor();
+      assert.equal(await restore.getByRole('button', {name: 'Confirm restore'}).count(), 0);
+      await restore.getByRole('button', {name: 'Leave archived'}).click();
+      await restore.getByRole('button', {name: 'Confirm restore'}).waitFor();
+      assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.excluded, ['a-conflict']);
+      await mode.selectOption('current');
+      await restore.getByLabel('8A', {exact: true}).selectOption('9A');
+      await previewRestore();
+      await restore.getByRole('button', {name: 'Confirm restore'}).waitFor();
+      assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.mapped, [['8A', '9A']]);
+      await mode.selectOption('students');
+      await restore.getByLabel('Student One · Former class 8A').selectOption('9A');
+      await previewRestore();
+      await restore.getByRole('button', {name: 'Confirm restore'}).waitFor();
+      assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.students, [['s1', '9A']]);
+      await mode.selectOption('slots');
+      await restore.getByRole('checkbox', {name: '8A Monday 09:00'}).check();
+      await previewRestore();
+      await restore.getByRole('button', {name: 'Confirm restore'}).waitFor();
+      assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.slots, ['2:0']);
+      await mode.selectOption('rollback');
+      await restore.getByLabel('8A', {exact: true}).selectOption('replace');
+      await previewRestore();
+      await restore.getByRole('button', {name: 'Confirm restore'}).waitFor();
+      assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.rosters, [['8A', 'replace']]);
+      assert.equal(actions.filter(req => req.action === 'restoreCommit').length, 0);
+      assert.equal(await restore.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+      await restore.getByRole('button', {name: 'Confirm restore'}).click();
+      await restore.getByRole('heading', {name: 'Restore complete'}).waitFor();
+      await restore.getByRole('button', {name: 'Close'}).click();
+      await dialog.getByRole('button', {name: 'Close'}).click();
+      await page.getByRole('button', {name: 'Upload timetable'}).click();
+      await page.getByRole('button', {name: 'Import history'}).click();
+      const history = page.getByRole('dialog', {name: 'Timetable import history'});
+      await history.getByRole('button', {name: 'Undo import'}).click();
+      await history.getByRole('button', {name: 'Confirm restore'}).click();
+      await history.getByRole('heading', {name: 'Restore complete'}).waitFor();
+      assert.deepEqual(actions.filter(req => req.action === 'restoreCommit').map(req => req.kind), ['Archive', 'Import']);
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('Archive preview, retry, browsing, search and mobile layout passed.');
+    console.log('Archive and restore previews, all five options, import undo and mobile layout passed.');
   } finally { await browser.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

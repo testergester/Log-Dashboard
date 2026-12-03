@@ -390,12 +390,16 @@ function archiveEvidenceRows_(plan, dashboard) {
 function archiveEvidence_(spreadsheet, mode, classId, date) {
   const result = {logs: [], marks: [], students: [], groups: {}, closed: [], closedMpr: []};
   const seen = new Set();
+  const restored = restoreEvidenceIndex_(spreadsheet);
   archiveCatalog_(spreadsheet).forEach(function(meta) {
     if (meta.status !== 'Complete' || !meta.evidenceRows) return;
     if (date && (!meta.options.remove.includes('Logs') || date < meta.options.from || date > meta.options.to)) return;
     const sheet = spreadsheet.getSheetByName(meta.sheet);
     sheet.getRange(DATE_RANGE_ARCHIVE.firstRecord + meta.outputRows, 1, meta.evidenceRows, 5).getDisplayValues()
       .forEach(function(row) {
+        const reopened = restored.get(meta.id);
+        if (row[0] === 'Closed meeting' && reopened?.meetings.has(row[4])) return;
+        if (row[0] === 'Closed MPR item' && reopened?.mpr.has(row[4])) return;
         const key = row[0] + '|' + row[3] + '|' + row[4];
         if (seen.has(key)) return;
         seen.add(key);
@@ -461,7 +465,7 @@ function archiveCommit_(request) {
     }
     function finish(meta) {
       if (meta.counts[DASHBOARD.timetable].removed || meta.counts[DASHBOARD.timetable].deactivated) {
-        try { refreshWeeklyView_(spreadsheet); }
+        try { refreshWeeklyView_(spreadsheet, restoreFreshTimetable_(spreadsheet)); }
         catch (_) { meta.warning = 'The archive is complete. WeeklyView could not be refreshed. Retry the same archive to refresh it.'; }
       }
       return meta;
@@ -475,6 +479,8 @@ function archiveCommit_(request) {
     if (duplicate) return finish(duplicate);
 
     const created = previous ? previous.created : timestamp_();
+    const restoration = plan.changes.length ? restoreArchiveSource_(spreadsheet, plan) : null;
+    const restoreEntry = restoration ? restoreStage_(spreadsheet, id, 'Archive', {created: created}, restoration) : null;
     const dashboard = loadDashboard_(true);
     const report = archiveReportRows_(plan, dashboard, created.slice(0, 10));
     const evidence = archiveEvidenceRows_(plan, dashboard);
@@ -485,7 +491,7 @@ function archiveCommit_(request) {
     Object.keys(plan.sources).forEach(function(name) { headers[name] = plan.sources[name].headers; });
     const meta = {id: id, options: options, created: created, digest: request.digest, counts: plan.preview.counts,
       attendanceMarks: plan.preview.attendanceMarks, width: width, headers: headers,
-      outputRows: output.length, evidenceRows: evidence.length, version: 1};
+      outputRows: output.length, evidenceRows: evidence.length, version: 1, restorable: Boolean(restoreEntry)};
     rows.unshift(['Building', JSON.stringify(meta)]);
     const values = rows.map(function(row) {
       return Array.from({length: width}, function(_, index) { return String(row[index] ?? ''); });
@@ -517,7 +523,12 @@ function archiveCommit_(request) {
     if (archivePlan_(spreadsheet, options).preview.digest !== request.digest) {
       throw new Error('The Sheet changed during copying. Active records are still in place. Create a new preview.');
     }
-    Sheets.Spreadsheets.batchUpdate({requests: archiveAtomicRemovals_(plan, archiveSheetId, created)}, spreadsheet.getId());
+    if (restoreEntry && restoreHash_(restoreArchiveSource_(spreadsheet, plan)) !== restoreHash_(restoration)) {
+      throw new Error('Original cell values changed while copying. Create a fresh archive preview.');
+    }
+    const requests = archiveAtomicRemovals_(plan, archiveSheetId, created);
+    if (restoreEntry) requests.push(restoreCompleteEntry_(restoreEntry));
+    Sheets.Spreadsheets.batchUpdate({requests: requests}, spreadsheet.getId());
     const receipt = Sheets.Spreadsheets.Values.get(spreadsheet.getId(), "'" + title + "'!A1");
     if (receipt.values?.[0]?.[0] !== 'Complete') throw new Error('Could not confirm completion. Retry this archive.');
     return finish(Object.assign(meta, {status: 'Complete', sheet: title, sheetId: archiveSheetId}));

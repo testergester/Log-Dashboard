@@ -165,7 +165,7 @@ async function request(action, fields = {}) {
 async function sendRequest(action, fields, requestId) {
   if (!state.endpoint) throw new Error("Add your Apps Script URL first.");
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), ["archiveCommit","extractTimetable","replaceTimetable"].includes(action) ? 180000 : 30000);
+  const timeout = setTimeout(() => controller.abort(), ["archiveCommit", "extractTimetable", "replaceTimetable", "restorePreview", "restoreCommit"].includes(action) ? 180000 : 30000);
   let response;
   try {
     response = await fetch(state.endpoint, {

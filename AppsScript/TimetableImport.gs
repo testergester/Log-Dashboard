@@ -53,11 +53,24 @@ function replaceTimetable_(request) {
   lock.waitLock(30000);
   try {
     const book = spreadsheet_(), sheet = book.getSheetByName(DASHBOARD.timetable);
+    restoreService_();
+    const operationId = request.operationId ? archiveId_(request.operationId) : Utilities.getUuid();
+    const previousImport = request.operationId && restoreHistory_(book).entries.find(function(item) {
+      return item.id === operationId && item.kind === 'Import';
+    });
+    const fingerprint = archiveHash_([request.revision, request.slots]);
+    if (previousImport && previousImport.fingerprint !== fingerprint) throw new Error('This import request has changed. Open the importer again.');
+    if (previousImport && previousImport.status === 'Complete') return finishTimetableImport_(book, operationId);
     if (request.revision !== timetableRevision_(sheet)) throw new Error('The timetable changed. Open the importer again to review the latest schedule.');
-    const headers = ensureTimetableSheetSchema(sheet);
+    const original = restoreTable_(book, DASHBOARD.timetable);
+    const missing = DASHBOARD.timetableHeaders.filter(function(header) {
+      if (original.headers.indexOf(header) !== original.headers.lastIndexOf(header)) throw new Error('Duplicate timetable column: ' + header);
+      return !original.headers.includes(header);
+    });
+    const headers = original.headers.concat(missing);
     const existing = timetableRows_(sheet);
-    const output = timetableWritableRows_(sheet,headers);
-    const used = new Set(), groupIds = new Map(), timestamp = timestamp_();
+    const output = Array.from({length: original.height - 1}, function() { return []; });
+    const touched = new Map(), groupIds = new Map(), timestamp = previousImport?.created || timestamp_();
     const key = function(value) { return String(value).trim().toLowerCase(); };
     existing.filter(function(row) { return row[0] && String(row[7]).toLowerCase() !== 'false'; }).forEach(function(row) {
       [row[1],row[0]].forEach(function(label) {
@@ -71,32 +84,68 @@ function replaceTimetable_(request) {
       if (groupIds.has(name) && groupIds.get(name) === null) throw new Error('A class name matches multiple groups. Use its group ID in the timetable.');
       if (!groupIds.has(name)) {
         const reserved = existing.some(function(row) { return key(row[0]) === name; });
-        groupIds.set(name, !reserved && /^[A-Za-z0-9][A-Za-z0-9._ -]{0,79}$/.test(slot.name) ? slot.name : Utilities.getUuid());
+        groupIds.set(name, !reserved && /^[A-Za-z0-9][A-Za-z0-9._ -]{0,79}$/.test(slot.name) ? slot.name : operationId + '-' + groupIds.size);
       }
       const id = groupIds.get(name);
       const index = existing.findIndex(function(row,i) {
-        return !used.has(i) && row[0] === id && String(row[7]).toLowerCase() !== 'false' && Number(row[3]) === slot.weekday;
+        return !touched.has(i) && row[0] === id && String(row[7]).toLowerCase() !== 'false' && Number(row[3]) === slot.weekday;
       });
       const source = existing.find(function(row) { return row[0] === id && String(row[7]).toLowerCase() !== 'false'; });
       const previous = index >= 0 ? existing[index] : source;
       const subject = slot.type === 'eca' ? 'English Club' : slot.type === 'mc' ? 'Master Class' : previous && previous[2] || 'Regular';
       const row = timetableCells_(headers, output[index], [id,slot.name,subject,slot.weekday,slot.start,slot.end,
         previous && previous[6] || '',true,timestamp,'[]',slot.shift,slot.periodNumber,slot.timeRange,slot.type,slot.grade,slot.hours]);
-      if (index >= 0) { used.add(index); output[index] = row; }
-      else output.push(row);
+      const target = index >= 0 ? index : output.length;
+      output[target] = row;
+      touched.set(target, DASHBOARD.timetableHeaders);
     });
     // Retire obsolete schedule rows in place so historical class IDs, custom
     // columns and formulas still refer to their original rows.
     existing.forEach(function(row,index) {
-      if (row[0] && !used.has(index) && String(row[7]).toLowerCase() !== 'false') {
+      if (row[0] && !touched.has(index) && String(row[7]).toLowerCase() !== 'false') {
         output[index][headers.indexOf('Active')] = false;
         output[index][headers.indexOf('Updated at')] = timestamp;
+        touched.set(index, ['Active', 'Updated at']);
       }
     });
-    if (output.length + 1 > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(),output.length + 1 - sheet.getMaxRows());
-    sheet.getRange(2,1,output.length,headers.length).setValues(output);
-    SpreadsheetApp.flush();
-    refreshWeeklyView_(book);
-    return {classes:timetableRows_(sheet).filter(function(row) { return row[0]; }).map(timetableClass_)};
+    const previousRows = new Map(original.rows.map(function(row) { return [row.row, row]; }));
+    const changes = Array.from(touched, function(item) {
+      const [index, names] = item;
+      const before = previousRows.get(index + 2);
+      const columns = names.map(function(name) {
+        const column = headers.indexOf(name);
+        const old = before?.cells[column] || {};
+        // Timetable times have historically been stored as canonical HH:mm strings.
+        const after = Object.assign({}, old, restoreCell_(output[index][column]));
+        if (!after.userEnteredValue || output[index][column] === '') delete after.userEnteredValue;
+        delete after.textFormatRuns;
+        return {name: name, before: old, beforeDisplay: before?.display[column] || '', beforeFormula: before?.formulas[column] || '', after: after};
+      });
+      return {row: index + 2, key: restoreTimetableRowKey_(headers, before?.display || output[index]), added: !before, columns: columns};
+    });
+    const entry = restoreStage_(book, operationId, 'Import', {created: timestamp, fingerprint: fingerprint, count: slots.length}, {changes: changes});
+    if (request.revision !== timetableRevision_(sheet) || restoreTableHash_(restoreTable_(book, DASHBOARD.timetable)) !== restoreTableHash_(original)) {
+      throw new Error('The timetable changed while saving the import. Open the importer again.');
+    }
+    const writes = changes.map(function(change) {
+      return {row: change.row, cells: change.columns.map(function(cell) { return [headers.indexOf(cell.name), cell.after]; })};
+    });
+    const requests = [];
+    const extra = headers.length - sheet.getMaxColumns();
+    if (extra > 0) requests.push({appendDimension: {sheetId: original.sheetId, dimension: 'COLUMNS', length: extra}});
+    if (missing.length) requests.push(restoreGridWrite_(original.sheetId, 1, original.width + 1, [missing.map(restoreText_)]));
+    requests.push.apply(requests, restoreTableWrites_(original, writes).concat([restoreCompleteEntry_(entry)]));
+    Sheets.Spreadsheets.batchUpdate({requests: requests}, book.getId());
+    return finishTimetableImport_(book, operationId);
   } finally { lock.releaseLock(); }
+}
+
+function finishTimetableImport_(book, id) {
+  const entry = restoreHistory_(book).entries.find(function(item) { return item.kind === 'Import' && item.id === id; });
+  if (entry?.status !== 'Complete') throw new Error('The timetable import could not be confirmed. Retry the same import.');
+  let warning = '';
+  const rows = restoreFreshTimetable_(book);
+  try { refreshWeeklyView_(book, rows); }
+  catch (_) { warning = 'The timetable was saved. WeeklyView could not be refreshed. Retry the same import to refresh it.'; }
+  return {id: id, warning: warning, classes: rows.filter(function(row) { return row[0]; }).map(timetableClass_)};
 }

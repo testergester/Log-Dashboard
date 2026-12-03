@@ -1,9 +1,9 @@
 (() => {
   const dialog = $("#timetable-import-dialog");
-  let generation = 0, slots = [], revision = "", saving = false;
+  let generation = 0, slots = [], revision = "", operationId = "", saving = false;
   const status = message => { $("#import-status").textContent = message; };
   function busy(value) {
-    for (const id of ["#import-file","#import-text","#import-read","#import-save"]) $(id).disabled = value;
+    for (const id of ["#import-file","#import-text","#import-read","#import-save","#import-history"]) $(id).disabled = value;
   }
   function review() {
     $("#import-inputs").hidden = true;
@@ -38,6 +38,7 @@
       const version = await request("timetableRevision",{token:state.token});
       if (!current()) return;
       revision = version.revision;
+      operationId = crypto.randomUUID();
       let text = $("#import-text").value;
       if (file) {
         if (file.size > 25 * 1024 * 1024) throw new Error("Choose a timetable file smaller than 25 MB.");
@@ -71,6 +72,7 @@
     $("#import-text").value = ""; $("#import-file").value = ""; dialog.showModal();
   };
   $("#import-cancel").onclick = () => { if (!saving) dialog.close(); };
+  $("#import-history").onclick = () => { dialog.close(); DashboardRestore.openImports(); };
   dialog.addEventListener("cancel",event => { if (saving) event.preventDefault(); });
   dialog.addEventListener("close",() => { generation++; slots = []; });
   $("#import-read").onclick = () => read(null);
@@ -80,10 +82,10 @@
     saving = true; busy(true); $("#import-cancel").disabled = true; $("#import-rows").inert = true;
     try {
       status("Saving your approved timetable…");
-      const data = await request("replaceTimetable",{token:state.token,slots,revision});
+      const data = await request("replaceTimetable",{token:state.token,slots,revision,operationId});
       state.classes = data.classes;
       state.selectedClassId = filteredLessons(state.selectedDate)[0]?.id || "";
-      dialog.close(); finishWrite("Timetable saved.");
+      dialog.close(); finishWrite(data.warning || "Timetable saved.");
     } catch (error) { status(error.message); }
     finally { saving = false; busy(false); $("#import-cancel").disabled = false; $("#import-rows").inert = false; }
   };

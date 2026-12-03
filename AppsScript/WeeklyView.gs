@@ -25,14 +25,14 @@ function onEdit(e) {
   }
 }
 
-function refreshWeeklyView_(spreadsheet) {
+function refreshWeeklyView_(spreadsheet, currentRows) {
   if (!spreadsheet) throw new Error('The dashboard spreadsheet is unavailable. Run setupDashboard again.');
   const source = spreadsheet.getSheetByName(DASHBOARD.timetable);
   if (!source) throw new Error('The Timetable tab is missing. Run setupDashboard again.');
   let view = spreadsheet.getSheetByName(DASHBOARD.weeklyView);
   if (!view) view = spreadsheet.insertSheet(DASHBOARD.weeklyView);
 
-  const classes = timetableRows_(source).reduce(function(all, row) {
+  const classes = (currentRows || timetableRows_(source)).reduce(function(all, row) {
     if (!row[0] || String(row[7]).toLowerCase() === 'false') return all;
     classMeetingsFromRow_(row).forEach(function(meeting) {
       all.push({name: row[1], subject: row[2], weekday: meeting.weekday, start: meeting.start,
