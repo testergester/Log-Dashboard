@@ -5,6 +5,7 @@ globalThis.DashboardArchive = (() => {
   const content = document.querySelector("#archive-content");
   const message = document.querySelector("#archive-message");
   const categories = ["Students", "Timetable", "Logs", "MPR"];
+  const studentSelections = new Map();
   let catalog = [], busy = false, generation = 0, preview = null;
   let target = null, previousTitle = document.title;
 
@@ -187,7 +188,94 @@ globalThis.DashboardArchive = (() => {
     return item;
   }
 
+  function drawStudentGroups(host, meta, result, query) {
+    const groups = result.studentGroups || [];
+    const selected = studentSelections.get(meta.id) || new Set();
+    studentSelections.set(meta.id, selected);
+    const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const toolbar = actions();
+    const count = element("p");
+    count.setAttribute("role", "status");
+    const next = button("Restore selected students", () => openCategoryRestore(meta.id, "Students", host, [...selected]), true);
+    const updateTotal = () => {
+      count.textContent = selected.size + (selected.size === 1 ? " student selected" : " students selected");
+      next.disabled = !selected.size;
+    };
+    toolbar.append(count);
+    if (meta.restorable) toolbar.append(next);
+    host.append(element("h4", "Archived classes"), toolbar);
+    if (!meta.restorable) host.append(element("p", "This archive can be browsed. Restore requires a verified archive copy."));
+    let visible = 0;
+    for (const group of groups) {
+      const matches = (student) => words.every((word) => [group.name, group.id, student.name, student.id].join(" ").toLocaleLowerCase().includes(word));
+      if (!group.students.some(matches)) continue;
+      visible++;
+      const title = group.name === group.id || !group.id ? group.name : group.name + " · " + group.id;
+      const panel = element("section");
+      panel.className = "archive-student-group";
+      const [classLabel, all] = checkbox("Select all students in " + title, false);
+      const heading = element("h5", title);
+      const header = element("div");
+      header.className = "archive-student-group-heading";
+      header.append(heading, classLabel);
+      const details = element("details");
+      const summary = element("summary");
+      details.open = Boolean(query);
+      details.append(summary);
+      const checkboxes = [];
+      const update = () => {
+        const total = group.students.filter(student => selected.has(student.id)).length;
+        all.checked = total === group.students.length;
+        all.indeterminate = total > 0 && total < group.students.length;
+        summary.textContent = "Students · " + total + " of " + group.students.length + " selected";
+        updateTotal();
+      };
+      for (const student of group.students.filter(matches)) {
+        const [label, input] = checkbox(student.name + " · " + student.id, selected.has(student.id));
+        const row = element("div");
+        row.className = "archive-student-choice";
+        row.append(label);
+        if (student.row) {
+          const profile = element("details");
+          profile.append(element("summary", "Record details"));
+          addTextFields(profile, result.headers.Students || [], student.row.slice(4));
+          row.append(profile);
+        }
+        checkboxes.push([student.id, input]);
+        input.addEventListener("change", () => {
+          if (input.checked) selected.add(student.id);
+          else selected.delete(student.id);
+          update();
+        });
+        details.append(row);
+      }
+      all.addEventListener("change", () => {
+        const checked = all.checked;
+        group.students.forEach(student => {
+          if (checked) selected.add(student.id);
+          else selected.delete(student.id);
+        });
+        checkboxes.forEach(([id, input]) => { input.checked = selected.has(id); });
+        if (checked) details.open = true;
+        update();
+      });
+      panel.append(header, details);
+      host.append(panel);
+      update();
+    }
+    if (!visible) host.append(element("p", query ? "No students match this search." : "No class rosters in this archive."));
+    updateTotal();
+  }
+
+  function openCategoryRestore(id, category, results, selection) {
+    results.hidden = true;
+    const back = results.previousElementSibling;
+    if (back) back.hidden = false;
+    return DashboardRestore.openArchive(id, {category, selection});
+  }
+
   function browse(id, category, offset = 0, query = "") {
+    showCatalog();
     return run(async (current) => {
       const result = await call("archiveBrowse", {id, category, offset, query});
       if (!current()) return;
@@ -211,16 +299,36 @@ globalThis.DashboardArchive = (() => {
         tab.setAttribute("aria-pressed", String(name === category));
         return tab;
       })), searchForm);
+      const results = element("section");
+      const categoryName = category === "MPR" ? category : category.toLowerCase();
+      const returnButton = button("Back to " + category, () => {
+        DashboardRestore.closeArchive();
+        results.hidden = false;
+        returnButton.hidden = true;
+      });
+      returnButton.hidden = true;
+      content.append(returnButton, results);
+      const grouped = category === "Students" && Array.isArray(result.studentGroups);
+      if (grouped) drawStudentGroups(results, meta, result, query);
+      else if (meta.restorable) {
+        results.append(button("Select " + categoryName + " to restore", () => openCategoryRestore(id, category, results), true));
+      }
+      const records = grouped ? element("details") : results;
+      if (grouped) {
+        records.append(element("summary", "All saved student records"));
+        records.open = offset > 0;
+        results.append(records);
+      }
       if (result.total) {
-        content.append(element("p", (offset + 1) + "–" + (offset + result.rows.length) + " of " + result.total + " records"));
-        result.rows.forEach((row) => content.append(record(row, result.headers, result.names || {})));
+        records.append(element("p", (offset + 1) + "–" + (offset + result.rows.length) + " of " + result.total + " records"));
+        result.rows.forEach((row) => records.append(record(row, result.headers, result.names || {})));
       } else {
-        content.append(element("p", query ? "No matching records." : "No records in this category."));
+        records.append(element("p", query ? "No matching records." : "No records in this category."));
       }
       const buttons = [];
       if (offset) buttons.push(button("Previous page", () => browse(id, category, Math.max(0, offset - 30), query)));
       if (offset + 30 < result.total) buttons.push(button("Next page", () => browse(id, category, offset + 30, query)));
-      if (buttons.length) content.append(actions(...buttons));
+      if (buttons.length) records.append(actions(...buttons));
     });
   }
 
@@ -424,6 +532,7 @@ globalThis.DashboardArchive = (() => {
     busy = false;
     target = preview = null;
     catalog = [];
+    studentSelections.clear();
     content.replaceChildren();
     page.removeAttribute("aria-busy");
     showCatalog();

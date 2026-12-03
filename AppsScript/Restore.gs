@@ -80,11 +80,20 @@ function restoreArchiveChoices_(request) {
       });
     });
     const groups = Array.from(groupNames, function(entry) { return {id: entry[0], name: entry[1]}; });
+    const meetings = new Map();
+    [DASHBOARD.logs, DASHBOARD.checklists, DASHBOARD.studentRecords].forEach(function(name) {
+      (archived[name]?.rows || []).forEach(function(row) {
+        const [id, date, label] = row.display;
+        const key = restoreMeetingKey_(row.display);
+        if (!meetings.has(key)) meetings.set(key, {id: key, date: date, className: groupNames.get(id) || (name === DASHBOARD.logs ? label : id)});
+      });
+    });
     return {
       name: snapshot.options.name, from: snapshot.options.from, to: snapshot.options.to, created: entry.created,
       current: Array.from(restoreActiveGroups_(current), function(item) { return {id: item[0], name: item[1]}; }),
       scheduled: Array.from(restoreActiveGroups_(schedule), function(item) { return {id: item[0], name: item[1]}; }),
       groups: groups,
+      meetings: Array.from(meetings.values()).sort(function(a, b) { return a.date.localeCompare(b.date) || a.className.localeCompare(b.className); }),
       slots: schedule.filter(function(row) { return row.active; }).flatMap(function(row) {
         return row.meetings.map(function(meeting, index) {
           return {id: row.row + ':' + index, label: restoreScheduleLabel_({name: row.name, meetings: [meeting]})};
@@ -127,6 +136,7 @@ function restoreOptions_(input, kind) {
     slots: input.mode === 'slots' ? ids(input.slots) : [],
     rosters: input.mode === 'rollback' ? pairs(input.rosters) : [],
     excluded: history ? ids(input.excluded) : [],
+    meetings: history && input.meetings != null ? ids(input.meetings) : null,
     mpr: history ? (input.mpr == null ? null : ids(input.mpr)) : [],
   };
 }

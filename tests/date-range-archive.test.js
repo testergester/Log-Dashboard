@@ -127,6 +127,21 @@ test('partial months are kept unless explicitly selected, and snapshot mode move
   assert.equal(f.archives().length, 1);
 });
 
+test('the Students category groups the entire archive roster beyond the first page and search results', () => {
+  const f = fixture();
+  const students = f.tabs.get('Students').data;
+  for (let index = 0; index < 36; index++) students.push(['id-' + index, 'Class student ' + index, '', '8A']);
+  students.push(['other', 'Another class student', '', '9A']);
+  const archive = f.commit(f.preview());
+  assert.equal(archive.restorable, false);
+  const result = f.browse(archive.id, 'Students');
+  assert.equal(result.rows.length, 30);
+  assert.equal(result.studentGroups.find(group => group.id === '8A').students.length, 37);
+  assert.ok(result.studentGroups.find(group => group.id === '8A').students.some(student => student.id === 'id-35'));
+  assert.equal(result.studentGroups.find(group => group.id === '9A').students[0].id, 'other');
+  assert.equal(f.browse(archive.id, 'Students', 'Class student 35').studentGroups.find(group => group.id === '8A').students.length, 37);
+});
+
 test('stale previews and copy verification failures preserve active records', () => {
   const f = fixture();
   const stale = f.preview(['Logs']);
@@ -309,6 +324,24 @@ test('inclusive restore dates select linked records and leave later October date
   f.apply(f.restore('history'));
   assert.deepEqual(days(), ['2026-10-27', '2026-10-28', '2026-10-29']);
   assert.equal(f.context.loadDashboard_(true).mprRecords.some(row => row.key === 'answer|2026-10|actual'), true);
+});
+
+test('explicit category selections restore a meeting bundle and then MPR separately', () => {
+  const f = octoberFixture(['Logs', 'MPR'], ({tabs}) => {
+    const logs = tabs.get('LessonLogs').data;
+    const other = logs[1].slice();
+    other[1] = '2026-10-29';
+    logs.push(other);
+  });
+  const available = f.context.restoreArchiveChoices_({source: f.archive.id});
+  assert.deepEqual(Array.from(available.meetings, item => item.date), ['2026-10-28', '2026-10-29']);
+  f.apply(f.restore('history', {meetings: [available.meetings[0].id], mpr: []}));
+  assert.equal(f.tabs.get('AttendanceChecklists').data.at(-1)[1], '2026-10-28');
+  assert.ok(f.context.loadDashboard_().archivedMeetings.some(row => row.date === '2026-10-29'));
+  assert.equal(f.context.loadDashboard_(true).mprRecords.some(row => row.key.startsWith('lesson|')), false);
+  f.apply(f.restore('history', {meetings: [], mpr: ['lesson|8A|2026-10-28']}));
+  assert.equal(f.context.loadDashboard_(true).mprRecords.some(row => row.key === 'lesson|8A|2026-10-28'), true);
+  assert.ok(f.context.loadDashboard_().archivedMeetings.some(row => row.date === '2026-10-29'));
 });
 
 test('selected slots can coexist with a new timetable and detect an overlap', () => {

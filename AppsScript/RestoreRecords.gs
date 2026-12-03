@@ -7,6 +7,7 @@ function restoreHistoricalPlan_(state, archived, options, active, reopened) {
   const matches = new Map(options.mapped);
   const excluded = new Set(options.excluded);
   const selectedMpr = options.mpr === null ? null : new Set(options.mpr);
+  const selectedMeetings = options.meetings === null ? null : new Set(options.meetings);
   const lookups = {};
   const bundles = new Map();
   const indexed = new Set();
@@ -58,7 +59,7 @@ function restoreHistoricalPlan_(state, archived, options, active, reopened) {
   bundles.forEach(function(items, key) {
     const [id, date] = JSON.parse(key);
     const bundle = 'meeting:' + key, label = id + ' · ' + date;
-    if (!within(date)) return;
+    if (!within(date) || selectedMeetings && !selectedMeetings.has(key)) return;
     if (reopened?.meetings.has(key)) {
       state.notice('Already restored', DASHBOARD.logs, label);
       return;

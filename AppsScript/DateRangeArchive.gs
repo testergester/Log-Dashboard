@@ -295,6 +295,7 @@ function archiveBrowser_(request) {
   if (!DATE_RANGE_ARCHIVE.sections.includes(request.category)) throw new Error('Choose an archive category.');
   const sheet = spreadsheet.getSheetByName(meta.sheet);
   const values = meta.outputRows ? sheet.getRange(DATE_RANGE_ARCHIVE.firstRecord, 1, meta.outputRows, meta.width).getDisplayValues() : [];
+  const studentGroups = request.category === 'Students' ? archiveStudentGroups_(values, meta.headers || {}) : undefined;
   const names = Object.create(null);
   values.forEach(function(row) {
     if (row[2] === 'Headers' || !['Students', 'ArchivedStudents', 'Historical student identities'].includes(row[0]) || !row[4]) return;
@@ -321,7 +322,32 @@ function archiveBrowser_(request) {
       });
     }
   });
-  return {rows: page, headers: meta.headers, names: pageNames, offset: offset, total: matches.length};
+  return {rows: page, headers: meta.headers, names: pageNames, offset: offset, total: matches.length, studentGroups: studentGroups};
+}
+
+function archiveStudentGroups_(rows, headers) {
+  const groupNames = new Map(), groups = new Map();
+  const column = function(tab, label, fallback) {
+    const index = (headers[tab] || []).indexOf(label);
+    return 4 + (index < 0 ? fallback : index);
+  };
+  const groupId = column(DASHBOARD.timetable, 'Class ID', 0);
+  const groupName = column(DASHBOARD.timetable, 'Class name', 1);
+  const studentId = column(DASHBOARD.students, 'Student ID', 0);
+  const studentName = column(DASHBOARD.students, 'Name', 1);
+  const official = column(DASHBOARD.students, 'Official Group ID', 3);
+  rows.forEach(function(row) {
+    if (row[0] === DASHBOARD.timetable && row[2] !== 'Headers' && row[groupId] && !groupNames.has(row[groupId])) {
+      groupNames.set(row[groupId], row[groupName] || row[groupId]);
+    }
+  });
+  rows.forEach(function(row) {
+    if (row[0] !== DASHBOARD.students || row[2] === 'Headers' || !row[studentId] || !row[studentName]) return;
+    const id = row[official] || '';
+    if (!groups.has(id)) groups.set(id, {id: id, name: groupNames.get(id) || id || 'No class', students: []});
+    groups.get(id).students.push({id: row[studentId], name: row[studentName], row: row});
+  });
+  return Array.from(groups.values()).sort(function(a, b) { return a.name.localeCompare(b.name) || a.id.localeCompare(b.id); });
 }
 
 function archiveReportRows_(plan, dashboard, today) {

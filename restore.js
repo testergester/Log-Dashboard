@@ -162,7 +162,7 @@ globalThis.DashboardRestore = (() => {
     ["rollback", "Roll back the timetable and selected class rosters"],
   ];
 
-  function rosterChoices(data, destinations) {
+  function rosterChoices(data, destinations, initialIds = []) {
     const container = group("Archived classes and students");
     const names = new Map(data.groups.map(({id, name}) => [id, name]));
     const classes = new Map();
@@ -176,6 +176,7 @@ globalThis.DashboardRestore = (() => {
       labels.set(name, (labels.get(name) || 0) + 1);
     });
     const selections = [];
+    const initial = new Set(initialIds);
     for (const [id, students] of classes) {
       const labelName = names.get(id) || id || "No class";
       const name = labels.get(labelName) > 1 ? labelName + " · " + id : labelName;
@@ -192,7 +193,7 @@ globalThis.DashboardRestore = (() => {
       const list = node("div");
       list.className = "restore-class-list";
       const entries = students.map((student) => {
-        const selected = check(student.name + " · " + student.id);
+        const selected = check(student.name + " · " + student.id, initial.has(student.id));
         const target = select([["", "Use class destination"], ...destinations]);
         const row = node("div");
         row.className = "restore-student-row";
@@ -211,6 +212,7 @@ globalThis.DashboardRestore = (() => {
         updateSelection();
       });
       list.addEventListener("change", updateSelection);
+      updateSelection();
       block.append(toolbar, list);
       container.append(block);
       selections.push(() => entries.filter(entry => entry.selected.checked)
@@ -220,9 +222,10 @@ globalThis.DashboardRestore = (() => {
     return {container, read: () => selections.flatMap(selection => selection())};
   }
 
-  function archiveForm(source, data) {
+  function archiveForm(source, data, scope) {
     const {content} = page;
-    const mode = select(modes, "history");
+    const category = scope?.category;
+    const mode = select(modes, {Students: "students", Timetable: "slots"}[category] || "history");
     const settings = node("div");
     const preview = node("section");
     const excluded = new Set();
@@ -232,7 +235,8 @@ globalThis.DashboardRestore = (() => {
     const captured = node("p", "Timetable and roster captured " + data.created + " (Tashkent).");
     const form = node("div");
     form.className = "restore-options";
-    form.append(label("Restore option", mode), settings);
+    if (!category) form.append(label("Restore option", mode));
+    form.append(settings);
     content.append(archive, captured, form, preview);
 
     let read;
@@ -241,7 +245,7 @@ globalThis.DashboardRestore = (() => {
       preview.replaceChildren();
       excluded.clear();
       const selectedMode = mode.value;
-      const history = check("Also restore historical records from this archive", selectedMode === "students");
+      const history = check("Also restore historical records from this archive", selectedMode === "students" && !category);
       const extraHistory = ["students", "slots", "rollback"].includes(selectedMode);
       const options = {mapped: [], slots: [], rosters: []};
       const dates = group("Historical records date range");
@@ -261,6 +265,14 @@ globalThis.DashboardRestore = (() => {
       dates.append(range, node("p", "Both dates are included. Timetable and roster selections use the archive’s capture date."));
       let readStudents = () => [];
       let mprChoices = [];
+      const lessons = group("Lessons and attendance to restore");
+      const meetings = category === "Logs" ? (data.meetings || []).map(({id, date, className}) => {
+        const option = check(date + " · " + className);
+        lessons.append(option.wrapper);
+        return {id, date, control: option.control, label: option.wrapper};
+      }) : [];
+      const lessonStatus = node("p", "This date range has no archived lessons eligible for restore.");
+      lessons.append(lessonStatus);
 
       if (selectedMode === "current") {
         const choices = group("Match archived classes to the current timetable");
@@ -273,7 +285,10 @@ globalThis.DashboardRestore = (() => {
       }
 
       if (selectedMode === "students") {
-        const choices = rosterChoices(data, destinationOptions);
+        const initial = new Set(scope?.selection || []);
+        const selectedGroups = new Set(data.students.filter(student => initial.has(student.id)).map(student => student.group));
+        const subset = initial.size ? {...data, students: data.students.filter(student => selectedGroups.has(student.group))} : data;
+        const choices = rosterChoices(subset, destinationOptions, initial);
         settings.append(choices.container);
         readStudents = choices.read;
       }
@@ -304,39 +319,54 @@ globalThis.DashboardRestore = (() => {
         settings.append(policy);
       }
 
-      if (extraHistory) settings.append(history.wrapper);
+      if (extraHistory && !category) settings.append(history.wrapper);
       settings.append(dates);
+      if (category === "Logs") settings.append(lessons);
       const mpr = group("Monthly Performance Report records");
-      if (data.mpr.length) {
+      if (category !== "Logs" && (data.mpr.length || category === "MPR")) {
         const details = node("details");
         details.append(node("summary", "Choose MPR records"));
+        details.open = category === "MPR";
         details.append(node("p", "A narrower date range includes monthly MPR records only when it covers the entire month."));
         mprChoices = data.mpr.map((key) => {
-          const item = check(key, selectedMode !== "current" || !/^(month|answer)\|/.test(key));
+          const item = check(key, !category && (selectedMode !== "current" || !/^(month|answer)\|/.test(key)));
           details.append(item.wrapper);
           return [key, item.control];
         });
         mpr.append(details);
+        if (!data.mpr.length) mpr.append(node("p", "This archive has no MPR records eligible for restore."));
         settings.append(mpr);
       }
 
       function syncHistory() {
         dates.hidden = mpr.hidden = extraHistory && !history.control.checked;
       }
+      function syncMeetings() {
+        let visible = false;
+        meetings.forEach(item => {
+          item.label.hidden = item.date < from.value || item.date > to.value;
+          if (!item.label.hidden) visible = true;
+        });
+        lessonStatus.hidden = visible;
+      }
       history.control.addEventListener("change", syncHistory);
+      from.addEventListener("change", syncMeetings);
+      to.addEventListener("change", syncMeetings);
       syncHistory();
+      syncMeetings();
 
       read = () => {
         if (!dates.hidden && (!from.value || !to.value || !from.checkValidity() || !to.checkValidity() || from.value > to.value)) {
           throw new Error("Choose an ordered date range within this archive.");
         }
         return {
-        mode: selectedMode, history: !dates.hidden, from: dates.hidden ? "" : from.value, to: dates.hidden ? "" : to.value,
-        mapped: options.mapped.filter(([, input]) => input.value).map(([id, input]) => [id, input.value]),
-        students: readStudents(),
-        slots: options.slots.filter(([, input]) => input.checked).map(([id]) => id),
-        rosters: options.rosters.filter(([, input]) => input.value).map(([id, input]) => [id, input.value]),
-        excluded: [...excluded], mpr: mprChoices.filter(([, input]) => input.checked).map(([id]) => id),
+          mode: selectedMode, history: !dates.hidden, from: dates.hidden ? "" : from.value, to: dates.hidden ? "" : to.value,
+          mapped: options.mapped.filter(([, input]) => input.value).map(([id, input]) => [id, input.value]),
+          students: readStudents(),
+          slots: options.slots.filter(([, input]) => input.checked).map(([id]) => id),
+          rosters: options.rosters.filter(([, input]) => input.value).map(([id, input]) => [id, input.value]),
+          meetings: category === "MPR" ? [] : category === "Logs" ? meetings.filter(item => !item.label.hidden && item.control.checked).map(item => item.id) : null,
+          excluded: [...excluded], mpr: mprChoices.filter(([, input]) => input.checked).map(([id]) => id),
         };
       };
     }
@@ -353,12 +383,12 @@ globalThis.DashboardRestore = (() => {
     content.insertBefore(button("Preview restore", loadPreview, true), preview);
   }
 
-  function openArchive(source) {
-    open(page, "Restore records");
+  function openArchive(source, scope) {
+    open(page, {Students: "Restore selected students", Timetable: "Restore timetable slots", Logs: "Restore logs and attendance", MPR: "Restore MPR records"}[scope?.category] || "Restore records");
     return run(async (current) => {
       const data = await call("restoreArchiveChoices", {source});
       if (!current()) return;
-      archiveForm(source, data);
+      archiveForm(source, data, scope);
       status();
     });
   }

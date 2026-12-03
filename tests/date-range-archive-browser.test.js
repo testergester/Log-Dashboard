@@ -52,16 +52,20 @@ const { chromium } = require('playwright');
             : ['Students', 'Students', '', '', 's1', 'Student One'];
           data = {rows: [row], headers: {LessonLogs: ['Class ID', 'Lesson date', 'Class name', 'Subject', '', '', '', 'Notes'],
             Students: ['Student ID', 'Name']}, total: 1};
+          if (request.category === 'Students') data.studentGroups = [{id: '8A', name: '8A', students: [
+            {id: 's1', name: 'Student One', row}, {id: 's2', name: 'Student Two'},
+          ]}, {id: '8B', name: '8B', students: [{id: 's3', name: 'Other student'}]}];
         } else if (request.action === 'restoreArchiveChoices') {
           const old = {id: '8A', name: '8A'};
           data = {name: 'November rollover', from: '2026-11-01', to: '2026-11-30', created: '2026-12-01',
             current: [{id: '9A', name: '9A'}], groups: [old], scheduled: [old],
             students: [{id: 's1', name: 'Student One', group: '8A'}, {id: 's2', name: 'Student Two', group: '8A'}],
-            slots: [{id: '2:0', label: '8A Monday 09:00'}], mpr: []};
+            slots: [{id: '2:0', label: '8A Monday 09:00'}],
+            meetings: [{id: '["8A","2026-11-30"]', date: '2026-11-30', className: '8A'}], mpr: ['lesson|8A|2026-11-30']};
         } else if (request.action === 'restoreImportHistory') {
           data = [{id: 'import-fixture', created: '2026-12-02', count: 3, undone: false}];
         } else if (request.action === 'restorePreview') {
-          const conflict = request.kind === 'Archive' && request.options.mode === 'history' && !request.options.excluded.length;
+          const conflict = request.kind === 'Archive' && request.options.mode === 'history' && request.options.meetings === null && !request.options.excluded.length;
           data = {id: 'restore-fixture', source: request.source, kind: request.kind, options: request.options,
             timestamp: '2026-12-03 08:00:00', digest: 'test-digest', canCommit: !conflict,
             conflicts: conflict ? [{key: 'a-conflict', message: 'This lesson already has a different log.', skippable: true}] : [],
@@ -120,9 +124,46 @@ const { chromium } = require('playwright');
         dialog.getByRole('button', {name: 'Search', exact: true}).click(),
       ]);
       await dialog.getByRole('button', {name: 'Students', exact: true}).click();
-      await dialog.getByText(/Student One/).first().waitFor();
-      await dialog.locator('summary').click();
-      await dialog.getByText('Student One', {exact: true}).waitFor();
+      const groupCheckbox = dialog.getByRole('checkbox', {name: 'Select all students in 8A'});
+      await groupCheckbox.check();
+      assert.equal(await dialog.getByRole('checkbox', {name: 'Student One · s1'}).isChecked(), true);
+      assert.equal(await dialog.getByRole('checkbox', {name: 'Student Two · s2'}).isChecked(), true);
+      assert.equal(await dialog.getByRole('checkbox', {name: 'Select all students in 8B'}).isChecked(), false);
+      await dialog.getByRole('checkbox', {name: 'Student Two · s2'}).uncheck();
+      assert.equal(await groupCheckbox.evaluate(node => node.indeterminate), true);
+      await dialog.getByRole('button', {name: 'Restore selected students', exact: true}).click();
+      const selectedStudents = page.getByRole('region', {name: 'Restore selected students'});
+      await selectedStudents.getByLabel('Restore 8A to', {exact: true}).selectOption('9A');
+      assert.equal(await selectedStudents.getByRole('checkbox', {name: 'Student One · s1'}).isChecked(), true);
+      assert.equal(await selectedStudents.getByRole('checkbox', {name: 'Student Two · s2'}).isChecked(), false);
+      await selectedStudents.getByRole('button', {name: 'Preview restore'}).click();
+      await selectedStudents.getByRole('button', {name: 'Confirm restore'}).waitFor();
+      assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.students, [['s1', '9A']]);
+      assert.equal(actions.filter(req => req.action === 'restorePreview').at(-1).options.history, false);
+      await dialog.getByRole('button', {name: 'Back to Students'}).click();
+      assert.equal(await dialog.getByRole('checkbox', {name: 'Student One · s1'}).isChecked(), true);
+      await dialog.getByRole('button', {name: 'Logs', exact: true}).click();
+      await dialog.getByRole('button', {name: 'Select logs to restore'}).click();
+      const scopedLogs = page.getByRole('region', {name: 'Restore logs and attendance'});
+      await scopedLogs.getByRole('checkbox', {name: '2026-11-30 · 8A'}).check();
+      await scopedLogs.getByRole('button', {name: 'Preview restore'}).click();
+      await scopedLogs.getByRole('button', {name: 'Confirm restore'}).waitFor();
+      assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.meetings, ['["8A","2026-11-30"]']);
+      assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.mpr, []);
+      await dialog.getByRole('button', {name: 'MPR', exact: true}).click();
+      await dialog.getByRole('button', {name: 'Select MPR to restore'}).click();
+      const scopedMpr = page.getByRole('region', {name: 'Restore MPR records'});
+      await scopedMpr.getByRole('checkbox', {name: 'lesson|8A|2026-11-30'}).check();
+      await scopedMpr.getByRole('button', {name: 'Preview restore'}).click();
+      await scopedMpr.getByRole('button', {name: 'Confirm restore'}).waitFor();
+      assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.meetings, []);
+      await dialog.getByRole('button', {name: 'Timetable', exact: true}).click();
+      await dialog.getByRole('button', {name: 'Select timetable to restore'}).click();
+      const scopedTimetable = page.getByRole('region', {name: 'Restore timetable slots'});
+      await scopedTimetable.getByRole('checkbox', {name: '8A Monday 09:00'}).check();
+      await scopedTimetable.getByRole('button', {name: 'Preview restore'}).click();
+      await scopedTimetable.getByRole('button', {name: 'Confirm restore'}).waitFor();
+      assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.slots, ['2:0']);
       assert.equal(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
       await dialog.getByRole('button', {name: 'Saved archives'}).click();
       await dialog.getByRole('button', {name: 'Restore records'}).click();

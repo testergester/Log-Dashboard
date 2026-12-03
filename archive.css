@@ -142,6 +142,35 @@
 .restore-class-controls .field-hint { grid-column: 1 / -1; }
 #archive-restore details { margin-block: .65rem; }
 
+.archive-student-group {
+  border: 1px solid #d2dbd0;
+  border-radius: .5rem;
+  padding: .55rem .8rem;
+  margin-block: .65rem;
+}
+
+.archive-student-group-heading, .archive-student-choice {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .4rem .9rem;
+}
+
+.archive-student-group-heading h5 {
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.archive-student-choice {
+  border-top: 1px solid #d2dbd0;
+  padding-block: .45rem;
+}
+
+.archive-student-choice .archive-checkbox { overflow-wrap: anywhere; }
+.archive-student-group summary { padding: .45rem .35rem; cursor: pointer; }
+
 @media (max-width: 590px) {
   .restore-class-controls, .restore-student-row { grid-template-columns: 1fr; gap: .4rem; }
 }

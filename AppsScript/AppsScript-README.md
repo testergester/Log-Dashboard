@@ -47,6 +47,8 @@ Deploy the `Restore`, `RestoreStore`, `RestoreRecords` and `RestoreSchedule` scr
 
 In **Restore records and selected students**, use a class checkbox to select its students, clear individual checkboxes, then choose an active destination class. The preview lists the resulting student IDs. The group prefix changes and the suffix stays the same. Transfers end any previous active membership on the restore date and start the destination membership that day. The first ID change creates **Student ID Links**, which connects older attendance to the current student ID. For a roster rollback, choose separately whether to keep or end newer memberships in each class.
 
+Use **Browse archive → Students** to select archived students directly under their classes and carry the checked students into restore. A class checkbox selects its entire archived roster, including students outside the search results. The Timetable, Logs and MPR categories also open category-specific restore selections. Logs select each lesson with its associated attendance.
+
 Open **Upload timetable → Import history → Undo import** to review the changes made by a recorded import. Preview and confirm to apply the changes to Google Sheets. A saved receipt makes the same confirmation safe to retry. Where a preview identifies a newer conflicting record, leave that record archived or review the affected Sheet row before creating another preview.
 
 ## Monthly Performance Report update
