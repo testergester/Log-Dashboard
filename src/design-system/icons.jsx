@@ -81,13 +81,19 @@ const paths = {
   chevronLeft: <path d="m15 6-6 6 6 6" />,
   sparkle: <path d="m12 3 2 6.5L20.5 12 14 14l-2 7-2-7-6.5-2L10 9.5 12 3Z" />,
   book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z" /><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5" /></>,
+  document: <><path d="M7 3.5h7l4.5 4.5v11.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-14a2 2 0 0 1 2-2Z" /><path d="M14 3.5V8h4.5M8.5 12h7M8.5 15.5h5" /></>,
 };
 
 export const svgIconNames = Object.keys(paths);
 
 export function SvgIcon({name, size, className, label, style, ...rest}) {
   const body = paths[name];
-  if (!body) throw new Error(`Unknown Edulog svg icon "${name}"`);
+  if (!body) {
+    if (figmaIcons[name]) {
+      return <Icon name={name} size={size} className={className} label={label} style={style} {...rest} />;
+    }
+    throw new Error(`Unknown Edulog svg icon "${name}"`);
+  }
   return (
     <svg
       className={cx('edu-svg-icon', className)}

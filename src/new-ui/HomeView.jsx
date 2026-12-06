@@ -40,6 +40,32 @@ import {
   resolveClassColor,
 } from './class-colors.js';
 
+const SCHEDULE_VIEW_PREF_KEY = 'dashfirebase:schedule-view';
+const MOBILE_VIEWPORT_QUERY = '(max-width: 820px)';
+
+function readScheduleViewPref() {
+  try {
+    const saved = window.localStorage.getItem(SCHEDULE_VIEW_PREF_KEY);
+    return saved === 'day' || saved === 'week' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeScheduleViewPref(mode) {
+  try {
+    if (mode === 'day' || mode === 'week') window.localStorage.setItem(SCHEDULE_VIEW_PREF_KEY, mode);
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
+function isMobileNow() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(MOBILE_VIEWPORT_QUERY).matches
+    : false;
+}
+
 export function HomeView({
   data,
   draftScope,
@@ -56,13 +82,36 @@ export function HomeView({
 }) {
   const toast = useToast();
   const [metric, setMetric] = useState('attendance');
-  const [viewMode, setViewMode] = useState('day');
+  const [userViewPref, setUserViewPref] = useState(() => readScheduleViewPref());
+  const [isMobileViewport, setIsMobileViewport] = useState(() => isMobileNow());
+  const viewMode = userViewPref || (isMobileViewport ? 'day' : 'week');
+  const setViewMode = (nextMode) => {
+    if (nextMode !== 'day' && nextMode !== 'week') return;
+    setUserViewPref(nextMode);
+    writeScheduleViewPref(nextMode);
+  };
   const [editingSchedule, setEditingSchedule] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirmCheck, setDeleteConfirmCheck] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [classColors, setClassColors] = useState(() => readClassColors());
   const [draftKeys, setDraftKeys] = useState(() => listDraftKeys(draftScope));
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia(MOBILE_VIEWPORT_QUERY);
+    const syncViewport = (e) => setIsMobileViewport(e.matches);
+    setIsMobileViewport(mq.matches);
+    mq.addEventListener?.('change', syncViewport);
+    const syncPref = (e) => {
+      if (e.key === SCHEDULE_VIEW_PREF_KEY) setUserViewPref(readScheduleViewPref());
+    };
+    window.addEventListener('storage', syncPref);
+    return () => {
+      mq.removeEventListener?.('change', syncViewport);
+      window.removeEventListener('storage', syncPref);
+    };
+  }, []);
 
   useEffect(() => {
     setDraftKeys(listDraftKeys(draftScope));

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import {
   addDays,
@@ -132,4 +134,25 @@ test('validateDrafts accepts multi-slot same-weekday drafts and rejects overlaps
     },
   ], activeClasses, allClasses);
   assert.equal(updateSelf.ok, true);
+});
+
+test('all icon and svgIcon names referenced in src/new-ui exist in design-system icons', () => {
+  const iconsSource = fs.readFileSync(path.resolve('src/design-system/icons.jsx'), 'utf8');
+  const figmaBlock = iconsSource.match(/export const figmaIcons = \{([\s\S]*?)\};/)?.[1] || '';
+  const pathsBlock = iconsSource.match(/const paths = \{([\s\S]*?)\n\};/)?.[1] || '';
+  const validIcons = new Set([
+    ...[...figmaBlock.matchAll(/\b([A-Za-z0-9_]+)\s*(?::|,)/g)].map((m) => m[1]),
+    ...[...pathsBlock.matchAll(/^\s*([A-Za-z0-9_]+)\s*:/gm)].map((m) => m[1]),
+  ]);
+  assert.ok(validIcons.has('document'), 'document icon must be registered');
+  assert.ok(validIcons.has('archive'), 'archive icon must be registered');
+
+  const uiDir = path.resolve('src/new-ui');
+  const jsxFiles = fs.readdirSync(uiDir).filter((f) => f.endsWith('.jsx'));
+  for (const file of jsxFiles) {
+    const src = fs.readFileSync(path.join(uiDir, file), 'utf8');
+    for (const m of src.matchAll(/\b(?:svgIcon|icon)="([A-Za-z0-9_]+)"/g)) {
+      assert.ok(validIcons.has(m[1]), `${file}: unknown icon "${m[1]}"`);
+    }
+  }
 });
