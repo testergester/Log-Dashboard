@@ -3,7 +3,6 @@ import {TeachingAnalysis} from './analysis-model.js';
 import {attachArchives} from './archives.js';
 import {installCrashLog, recordError, recordStep} from './crash-log.js';
 import {buildAnalysisSummaryCsv, downloadCsv} from './csv-export.js';
-import {createStudentProgressPdf, downloadPdfBytes, loadBrowserPdfAssets} from './pdf-export.js';
 "use strict";
 installCrashLog({page: 'analysis', version: '2.0.0'});
 (() => {
@@ -181,6 +180,7 @@ installCrashLog({page: 'analysis', version: '2.0.0'});
     $("#student-detail-body").innerHTML = `<div class="individual-insight"><strong>From saved records</strong><p>${escape(insight)}</p><div style="margin-top:8px"><button type="button" class="button button-primary" id="student-parent-pdf-btn">Download Parent / Student Report (PDF)</button></div></div><div class="student-mini-metrics">${metric("Attendance",percent(student.attendance),quantity(student.absent,"absence"))}${metric("Points",student.count ? signed(student.points) : '—',student.positive + " positive · " + student.negative + " noise marks")}${metric("Quarter",student.quarter?.complete ? `Grade ${student.quarter.grade}` : '—',student.quarter?.complete ? `${student.quarter.rounded}/${student.quarter.totalMax || 100}` : (student.quarter?.reason || 'No term marks'))}</div>${skillsHtml}<h3 class="timeline-title">Meeting history</h3>` + (student.records.length ? `<div class="student-timeline">${student.records.map(r=>`<article><div><strong>${dateLabel(r.date)}</strong><span>${escape(groupName(r.classId))} · <span class="attendance-status is-${escape(r.attendance)}">${escape(r.attendance)}</span> · ${signed(TeachingAnalysis.score(r))} points</span></div><p>${escape(r.note || "No student note for this meeting.")}</p></article>`).join("")}</div>` : empty("No saved student records in this period."));
     $("#student-parent-pdf-btn")?.addEventListener("click", async () => {
       try {
+        const {createStudentProgressPdf, downloadPdfBytes, loadBrowserPdfAssets} = await import('./pdf-export.js');
         const assets = await loadBrowserPdfAssets();
         const cls = (data.classes || []).find(c => c.id === student.primaryClassId) || null;
         const gs = data.gradingSettings || {};

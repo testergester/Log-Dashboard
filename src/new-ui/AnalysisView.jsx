@@ -1,7 +1,6 @@
 import React, {useMemo, useState} from 'react';
 import {TeachingAnalysis} from '../analysis-model.js';
 import {buildAnalysisRecordsCsv, buildAnalysisSummaryCsv, downloadCsv} from '../csv-export.js';
-import {createStudentProgressPdf, downloadPdfBytes, loadBrowserPdfAssets} from '../pdf-export.js';
 import {recordStep} from '../crash-log.js';
 import {
   AreaChart,
@@ -100,6 +99,7 @@ export function AnalysisView({data, searchQuery}) {
     if (!stu) return;
     setExportingPdfId(stu.id);
     try {
+      const {createStudentProgressPdf, downloadPdfBytes, loadBrowserPdfAssets} = await import('../pdf-export.js');
       const assets = await loadBrowserPdfAssets();
       const cls = classById.get(stu.primaryClassId) || null;
       const gs = data.gradingSettings || {};

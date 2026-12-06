@@ -8,7 +8,6 @@ import {
   quarterCalculation,
   quarterSummary,
 } from '../grading-rules.js';
-import {createStudentProgressPdf, createTermbookPdf, downloadPdfBytes, loadBrowserPdfAssets} from '../pdf-export.js';
 import {TeachingAnalysis} from '../analysis-model.js';
 import {recordStep} from '../crash-log.js';
 import {XlsJournalImport} from './XlsJournalImport.jsx';
@@ -156,6 +155,7 @@ export function MarkbookView({data, onMutate}) {
     if (!cls) return;
     setExporting(true);
     try {
+      const {createTermbookPdf, downloadPdfBytes, loadBrowserPdfAssets} = await import('../pdf-export.js');
       const assets = await loadBrowserPdfAssets();
       const teacherName = settings.teacherName || 'Teacher';
       const bytes = await createTermbookPdf({
@@ -191,6 +191,7 @@ export function MarkbookView({data, onMutate}) {
     if (!cls || !student) return;
     setExportingStudentId(student.id);
     try {
+      const {createStudentProgressPdf, downloadPdfBytes, loadBrowserPdfAssets} = await import('../pdf-export.js');
       const assets = await loadBrowserPdfAssets();
       const teacherName = settings.teacherName || 'Teacher';
       const analysis = TeachingAnalysis.build(data, {groups: [selectedClassId], term: Number(term)});

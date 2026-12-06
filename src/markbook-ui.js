@@ -7,7 +7,6 @@ import {
 } from './grading-rules.js';
 import { RowSave } from './row-saves.js';
 import { key as encodeKey } from './data-model.js';
-import { loadBrowserPdfAssets, createTermbookPdf, downloadPdfBytes } from './pdf-export.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = n => (typeof n === 'number' && Number.isFinite(n)) ? Number(n.toFixed(2)).toString() : '—';
@@ -636,6 +635,7 @@ export function attachMarkbook({ getState, onRequest, onReload, onNotice, onOpen
       if (!a) return;
       try {
         onNotice('Generating A4 PDF…');
+        const { loadBrowserPdfAssets, createTermbookPdf, downloadPdfBytes } = await import('./pdf-export.js');
         const assets = await loadBrowserPdfAssets();
         const gs = state.gradingSettings || {};
         const teacherName = state.member?.name || gs.teacherName || 'Teacher';
@@ -660,6 +660,7 @@ export function attachMarkbook({ getState, onRequest, onReload, onNotice, onOpen
       if (!klass) return;
       try {
         onNotice('Generating Quarter Report PDF…');
+        const { loadBrowserPdfAssets, createTermbookPdf, downloadPdfBytes } = await import('./pdf-export.js');
         const assets = await loadBrowserPdfAssets();
         const gs = state.gradingSettings || {};
         const list = classAssessments(state, klass.id, selectedTerm);

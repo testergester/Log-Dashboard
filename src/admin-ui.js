@@ -3,7 +3,6 @@
 // grading rule variables, transfer approvals, and whole-class reports.
 import * as schoolClient from './school-client.js';
 import { SUBJECT_NAMES, quarterCalculation, quarterSummary } from './grading-rules.js';
-import { loadBrowserPdfAssets, createTermbookPdf, downloadPdfBytes } from './pdf-export.js';
 import { buildAuditLogCsv, downloadCsv } from './csv-export.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -362,6 +361,7 @@ export function attachAdminDashboard({ getState, onReload, onNotice }) {
         body.querySelector('#adm-export-whole-pdf')?.addEventListener('click', async () => {
           try {
             onNotice('Generating Whole-Class PDF…');
+            const { loadBrowserPdfAssets, createTermbookPdf, downloadPdfBytes } = await import('./pdf-export.js');
             const assets = await loadBrowserPdfAssets();
             const qResults = Object.fromEntries(calcs.map(c => [c.student.id, c.calc]));
             const teacherLabels = rep.responsibleTeachers.map(t => `${t.name}${t.group ? ` (Group ${t.group})` : ''}`);
