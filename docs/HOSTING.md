@@ -1,6 +1,6 @@
 # Hosting later
 
-No service has been deployed. The supported deployment is one Node server serving both the built dashboard and `/api/timetable/extract` on the same public origin. No frontend URL changes or Google Sheets/App Script changes are required.
+No service has been deployed. The supported deployment is one Node server serving the built dashboard (`index.html`, `classic.html`, `analysis.html`), `/api/timetable/extract`, and `/api/school/*` on the same public origin. No frontend URL changes or Google Sheets/App Script changes are required.
 
 ## Build and start
 
@@ -12,7 +12,7 @@ pnpm build
 pnpm start
 ```
 
-Keep `dist/`, `server/`, `src/timetable-format.js`, `package.json` and installed production dependencies in the runtime artifact. Do not run the Vite development server as the public service. The production server binds to `0.0.0.0`, honors the host's `PORT`, exposes `/healthz` for process health checks and shuts down on termination signals. The health endpoint does not check Firebase or DeepSeek availability or API credits.
+Keep `dist/`, `server/`, `src/timetable-format.js`, `src/grading-rules.js`, `package.json` and installed production dependencies in the runtime artifact. Do not run the Vite development server as the public service. The production server binds to `0.0.0.0`, honors the host's `PORT`, exposes `/healthz` for process health checks and shuts down on termination signals. The health endpoint does not check Firebase or DeepSeek availability or API credits.
 
 ## Environment variables
 

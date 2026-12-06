@@ -179,7 +179,8 @@ function ShowcaseContent() {
           label="Account menu"
           trigger={<ProfileChip name="Adeola Ayo" color="blue" />}
           items={[
-            {label: 'Switch to Classic App', icon: 'arrowRight', onSelect: () => { window.location.href = './index.html'; }},
+            {label: 'Open Teaching Desk', icon: 'arrowRight', onSelect: () => { window.location.href = './index.html'; }},
+            {label: 'Switch to Classic App', icon: 'arrowRight', onSelect: () => { window.location.href = './classic.html'; }},
             {label: 'Open Analysis', icon: 'chart', onSelect: () => { window.location.href = './analysis.html'; }},
             'separator',
             {label: 'Export Lesson PDF', icon: 'download', onSelect: () => toast({title: 'Export started', message: 'Preparing PDF summary…', tone: 'success'})},

@@ -6,4 +6,4 @@ export default defineConfig({base:'./',server:{fs:{deny:['.env*','**/.env*','**/
   name:'dashboard-server-apis',
   configureServer(server){server.middlewares.use(createSchoolApi());server.middlewares.use(createTimetableApi());},
   configurePreviewServer(server){server.middlewares.use(createSchoolApi());server.middlewares.use(createTimetableApi());}
-}],build:{rollupOptions:{input:{dashboard:'index.html',analysis:'analysis.html',astryx:'astryx.html',astryxAnalysis:'astryx-analysis.html',designSystem:'design-system.html',newUi:'new-ui.html'}}}});
+}],build:{rollupOptions:{input:{main:'index.html',classic:'classic.html',analysis:'analysis.html'}}}});

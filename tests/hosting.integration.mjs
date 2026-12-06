@@ -15,14 +15,10 @@ test('built production server serves dashboard, health and authenticated API wit
     });
     const base='http://127.0.0.1:'+port;
     const health=await fetch(base+'/healthz');assert.equal(health.status,200);assert.deepEqual(await health.json(),{status:'ok'});
-    const page=await fetch(base+'/');assert.equal(page.status,200);const html=await page.text();assert.match(html,/Import timetable image/);
+    const page=await fetch(base+'/');assert.equal(page.status,200);const html=await page.text();assert.match(html,/new-ui-root/);
+    const classic=await fetch(base+'/classic.html');assert.equal(classic.status,200);const classicHtml=await classic.text();assert.match(classicHtml,/Import timetable image/);assert.match(classicHtml,/School Admin/);
     assert.equal((await fetch(base+'/analysis.html')).status,200);
-    for(const route of ['/astryx.html','/astryx-analysis.html']){
-      const alternate=await fetch(base+route);assert.equal(alternate.status,200);assert.match(await alternate.text(),/astryx-workspace/);
-    }
-    for(const route of ['/new-ui.html','/design-system.html']){
-      assert.equal((await fetch(base+route)).status,200);
-    }
+    for(const route of ['/astryx.html','/astryx-analysis.html','/new-ui.html','/design-system.html'])assert.equal((await fetch(base+route)).status,404,route);
     const asset=html.match(/src="([^"]+\.js)"/)[1];const js=await fetch(new URL(asset,base+'/'));assert.equal(js.status,200);assert.match(js.headers.get('cache-control'),/immutable/);assert.doesNotMatch(await js.text(),/hosting-test-secret/);
     for(const route of ['/.env.server','/firebase-service-account.json','/server/index.mjs','/server/timetable-api.mjs','/.git/config'])assert.equal((await fetch(base+route)).status,404);
     const request=(origin)=>fetch(base+'/api/timetable/extract',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:'{}'});

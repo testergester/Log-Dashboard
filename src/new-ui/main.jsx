@@ -250,7 +250,7 @@ function UnifiedApp() {
   const sidebar = (
     <Sidebar
       collapsible
-      logo={<Logo label="Edulog" href="./new-ui.html" />}
+      logo={<Logo label="Teaching Desk" href="./index.html" />}
       footer={
         <>
           <div className="nu-sidebar-footer">

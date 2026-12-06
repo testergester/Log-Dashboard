@@ -43,7 +43,7 @@ export function AuthScreen({configured, emulatorMode, error, onGoogle, onSchool,
     <div className="nu-auth-page">
       <div className="nu-auth-card nu-stack">
         <div className="nu-auth-top">
-          <Logo label="Teaching Desk" href="./new-ui.html" />
+          <Logo label="Teaching Desk" href="./index.html" />
           <ThemeToggle />
         </div>
 
@@ -127,8 +127,7 @@ export function AuthScreen({configured, emulatorMode, error, onGoogle, onSchool,
             Try Interactive Preview Workspace
           </Button>
           <div className="nu-row nu-row--between">
-            <a className="edu-link" href="./astryx.html">← Astryx version</a>
-            <a className="edu-link" href="./index.html">Classic version →</a>
+            <a className="edu-link" href="./classic.html">Classic version (School Admin) →</a>
           </div>
         </div>
       </div>

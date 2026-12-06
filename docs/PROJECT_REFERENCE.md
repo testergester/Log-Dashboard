@@ -1,6 +1,8 @@
 # DashFirebase project reference
 
-Reviewed **25 November 2026** against the DashFirebase workspace. The October review is preserved at the end for its migration decisions and dated verification records.
+Reviewed **6 December 2026** (interface consolidation update; November and October reviews preserved below).
+
+> **Interface update (6 December 2026):** The React 19 **Teaching Desk (Edulog UI)** (`src/new-ui/`) is now the primary entry point at `index.html`. The classic HTML/JS dashboard moved to `classic.html` (alongside `analysis.html`) and hosts the School Admin Dashboard dialogs. The Astryx UI (`astryx.html`, `src/astryx/`) and the stale `sites/teaching-desk/` publishing copy have been removed. `design-system.html` remains available in `pnpm dev` only. See [README.md](../README.md) for current features including Termbook/PEDTECH Markbook, School-Managed Mode (`/api/school/*`), `.xls` journal import, PDF export, and OpenRouter fallback settings.
 
 DashFirebase is a private teaching log for an individual teacher. The teacher sets up a recurring timetable, enrolls students, opens a class on a particular date, and saves attendance and lesson notes. Analysis uses those saved records to show attendance, participation and students who may need follow-up. Each signed-in teacher has a separate Firebase Realtime Database workspace. This project runs independently of the older Google Sheets and Apps Script dashboard. [Project overview](../README.md) · [Firebase client](../src/firebase-client.js)
 

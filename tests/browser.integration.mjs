@@ -14,7 +14,7 @@ await context.route('**/*',route=>{
  return route.continue();
 });
 try{
- await page.goto('http://127.0.0.1:5175/');
+ await page.goto('http://127.0.0.1:5175/classic.html');
  await page.locator('#emulator-login').waitFor();
  const email='teacher-'+Date.now()+'@example.test';
  await page.locator('#emulator-login input[name=email]').fill(email);await page.locator('#emulator-login input[name=password]').fill('test-password');await page.locator('#emulator-login button').click();

@@ -303,9 +303,10 @@ export function SettingsView({data, user, onMutate, isDemo, onSignOut}) {
             <Button variant="danger-soft" onClick={onSignOut}>{isDemo ? 'Exit Preview Mode' : 'Sign Out'}</Button>
           </div>
           <div className="nu-row">
-            <Button variant="secondary" onClick={() => { window.location.href = './astryx.html'; }}>Open Astryx Version</Button>
-            <Button variant="outline" onClick={() => { window.location.href = './index.html'; }}>Open Classic Version</Button>
-            <Button variant="ghost" onClick={() => { window.location.href = './design-system.html'; }}>Design System Showcase</Button>
+            <Button variant="outline" onClick={() => { window.location.href = './classic.html'; }}>Open Classic Version</Button>
+            {import.meta.env.DEV && (
+              <Button variant="ghost" onClick={() => { window.location.href = './design-system.html'; }}>Design System Showcase</Button>
+            )}
           </div>
         </div>
       </Card>
