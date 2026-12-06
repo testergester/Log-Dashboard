@@ -28,7 +28,7 @@ async function loadVendorXlsx() {
   return cachedXlsx;
 }
 
-function buildBiff8Journal(xlsx, { a2, a3, a5 = null, headerRow = 9, students = [], extraRows = [] }) {
+function buildBiff8Journal(xlsx, { a2, a3, a5 = null, headerRow = 9, headerLabel = 'Фамилия и имя ученика', sheetName = 'Журнал предмета', students = [], extraRows = [] }) {
   const aoa = [];
   const setCell = (r, c, val) => {
     while (aoa.length <= r) aoa.push([]);
@@ -37,7 +37,7 @@ function buildBiff8Journal(xlsx, { a2, a3, a5 = null, headerRow = 9, students = 
   setCell(1, 0, a2);
   setCell(2, 0, a3);
   if (a5 !== null) setCell(4, 0, a5);
-  setCell(headerRow - 1, 1, 'Фамилия и имя ученика');
+  setCell(headerRow - 1, 1, headerLabel);
   students.forEach((st, idx) => {
     const r = headerRow + 1 + idx; // 1-based row headerRow + 2
     setCell(r, 0, st.index ?? (idx + 1));
@@ -48,7 +48,7 @@ function buildBiff8Journal(xlsx, { a2, a3, a5 = null, headerRow = 9, students = 
   }
   const ws = xlsx.utils.aoa_to_sheet(aoa);
   const wb = xlsx.utils.book_new();
-  xlsx.utils.book_append_sheet(wb, ws, 'Журнал предмета');
+  xlsx.utils.book_append_sheet(wb, ws, sheetName);
   const out = xlsx.write(wb, { bookType: 'biff8', type: 'array' });
   return new Uint8Array(out);
 }
@@ -218,6 +218,35 @@ test('readJournalXls parses real binary BIFF8 .xls exports with dual names and S
 
   // Non-split subject with group rejects
   assert.throws(() => resolveJournalSubject('Mathematics', 1), /does not support Group 1 \/ Group 2/i);
+});
+
+test('readJournalXls parses Uzbek-language Fan jurnali exports (Sinf / Fan / o‘qituvchining FIO)', async () => {
+  const xlsx = await loadVendorXlsx();
+  const bytes = buildBiff8Journal(xlsx, {
+    sheetName: 'Fan jurnali',
+    a2: 'Sinf: 8-E (2-guruh) 2026/2027 o‘quv yili',
+    a3: 'Fan: Ingliz tili',
+    a5: 'o‘qituvchining FIO: Saida Tursinaliyevna Tuxtanova',
+    headerRow: 9,
+    headerLabel: 'O‘quvchining ism va familiyasi',
+    students: [
+      { name: 'Zakirjonova Mubina' },
+      { name: 'Валижонова Мадинахон' },
+      { name: 'Тошкенбоев Оғабек' },
+    ],
+  });
+  const parsed = await readJournalXls({ name: '8-E (2-guruh)-Ingliz tili-03_12_2026.xls', bytes }, xlsx);
+  assert.equal(parsed.classId, '8_E');
+  assert.equal(parsed.className, '8 E');
+  assert.equal(parsed.group, 2);
+  assert.equal(parsed.yearId, '2026-2027');
+  assert.equal(parsed.exportDate, '2026-12-03');
+  assert.equal(parsed.subject, 'English');
+  assert.equal(parsed.teacherName, 'Saida Tursinaliyevna Tuxtanova');
+  assert.equal(parsed.entries.length, 3);
+  assert.equal(parsed.entries[0].displayName, 'Zakirjonova Mubina');
+  assert.equal(parsed.entries[1].displayName, 'Valijonova Madinaxon');
+  assert.equal(parsed.entries[2].displayName, 'Toshkenboyev Ogʻabek');
 });
 
 test('dual-name analysis skips renamed students by original sourceName and flags possible matches', () => {

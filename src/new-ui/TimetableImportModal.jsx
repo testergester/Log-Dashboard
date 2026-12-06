@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import * as fb from '../firebase-client.js';
-import {buildBellPeriods, DEFAULT_BELL_SCHEDULE} from '../grading-rules.js';
+import {buildBellPeriods, computeAfternoonStart, DEFAULT_BELL_SCHEDULE} from '../grading-rules.js';
 import {importClasses, matchTimetableDraftsToClasses} from '../timetable-format.js';
 import {
   Alert,
@@ -229,10 +229,29 @@ export function TimetableImportModal({open, onClose, data, onMutate}) {
 
   // Mutually exclusive Time Mode & Bell schedule
   const [timeMode, setTimeMode] = useState('periods');
-  const [dayStart, setDayStart] = useState(() => bellDefaults.dayStart || '08:00');
-  const [afternoonStart, setAfternoonStart] = useState(() => bellDefaults.afternoonStart || '13:30');
-  const [periodMinutes, setPeriodMinutes] = useState(() => String(bellDefaults.periodMinutes ?? 45));
-  const [breakMinutes, setBreakMinutes] = useState(() => String(bellDefaults.breakMinutes ?? 5));
+  const [dayStart, setDayStart] = useState(() => bellDefaults.dayStart || DEFAULT_BELL_SCHEDULE.dayStart);
+  const [periodMinutes, setPeriodMinutes] = useState(() => String(bellDefaults.periodMinutes ?? DEFAULT_BELL_SCHEDULE.periodMinutes));
+  const [breakMinutes, setBreakMinutes] = useState(() => String(bellDefaults.breakMinutes ?? DEFAULT_BELL_SCHEDULE.breakMinutes));
+  const [afternoonCustomized, setAfternoonCustomized] = useState(() => Boolean(bellDefaults.afternoonStart));
+  const [afternoonStart, setAfternoonStart] = useState(() =>
+    bellDefaults.afternoonStart ||
+    computeAfternoonStart({
+      dayStart: bellDefaults.dayStart || DEFAULT_BELL_SCHEDULE.dayStart,
+      periodMinutes: bellDefaults.periodMinutes ?? DEFAULT_BELL_SCHEDULE.periodMinutes,
+      breakMinutes: bellDefaults.breakMinutes ?? DEFAULT_BELL_SCHEDULE.breakMinutes,
+      periodsPerShift: bellDefaults.periodsPerShift ?? DEFAULT_BELL_SCHEDULE.periodsPerShift,
+    }),
+  );
+
+  useEffect(() => {
+    if (afternoonCustomized) return;
+    setAfternoonStart(computeAfternoonStart({
+      dayStart,
+      periodMinutes: Number(periodMinutes) || DEFAULT_BELL_SCHEDULE.periodMinutes,
+      breakMinutes: Number(breakMinutes) || 0,
+      periodsPerShift: 6,
+    }));
+  }, [dayStart, periodMinutes, breakMinutes, afternoonCustomized]);
 
   // Extraction & review state
   const [reading, setReading] = useState(false);
@@ -435,7 +454,7 @@ export function TimetableImportModal({open, onClose, data, onMutate}) {
       setDrafts(matched);
       setWarnings(json.warnings || []);
       if (!matched.length) {
-        setError('DeepSeek did not find any scheduled classes in this timetable.');
+        setError('No scheduled classes were found in this timetable.');
       }
     } catch (e) {
       setError(e?.message || 'Timetable extraction failed.');
@@ -520,7 +539,7 @@ export function TimetableImportModal({open, onClose, data, onMutate}) {
         <div className="nu-stack" style={{gap: 14}}>
           <div className="edu-title" style={{fontSize: 16}}>Are you in the STEP Programme?</div>
           <p className="edu-small" style={{marginTop: -6}}>
-            STEP teachers get a ready-made prompt tailored to Official STEP Weekly Timetables. Other teachers answer 4 quick questions so DeepSeek reads any school layout accurately.
+            STEP teachers get a ready-made setup tailored to Official STEP Weekly Timetables. Other teachers answer 4 quick questions so any school layout is read accurately.
           </p>
           <div className="nu-stack" style={{gap: 10}}>
             <ChoiceCard
@@ -696,7 +715,7 @@ export function TimetableImportModal({open, onClose, data, onMutate}) {
               onClick={() => setMergeMode('activities')}
             />
           </div>
-          <Field label="Optional hint for DeepSeek" optional>
+          <Field label="Optional extraction hint" optional>
             <Input
               value={customNote}
               onChange={(e) => setCustomNote(e.target.value)}
@@ -789,7 +808,15 @@ export function TimetableImportModal({open, onClose, data, onMutate}) {
                   <Input type="time" value={dayStart} disabled={reading || saving} onChange={(e) => setDayStart(e.target.value)} />
                 </Field>
                 <Field label="2nd shift start">
-                  <Input type="time" value={afternoonStart} disabled={reading || saving} onChange={(e) => setAfternoonStart(e.target.value)} />
+                  <Input
+                    type="time"
+                    value={afternoonStart}
+                    disabled={reading || saving}
+                    onChange={(e) => {
+                      setAfternoonCustomized(true);
+                      setAfternoonStart(e.target.value);
+                    }}
+                  />
                 </Field>
                 <Field label="Period length (min)">
                   <Input
@@ -818,7 +845,7 @@ export function TimetableImportModal({open, onClose, data, onMutate}) {
             </Card>
           ) : (
             <Alert tone="info" title="Hours mode active (Periods mode disabled)">
-              DeepSeek will read exact 24-hour clock times directly from your uploaded PDF, screenshot, or text.
+              Exact 24-hour clock times will be read directly from your uploaded PDF, screenshot, or text.
             </Alert>
           )}
 
@@ -900,7 +927,7 @@ export function TimetableImportModal({open, onClose, data, onMutate}) {
 
           <div className="nu-row" style={{justifyContent: 'flex-end'}}>
             <Button icon="check" loading={reading} disabled={!canExtract || saving} onClick={handleExtract}>
-              {drafts.length ? 'Re-extract with DeepSeek' : 'Read timetable with DeepSeek'}
+              {drafts.length ? 'Re-extract' : 'Extract'}
             </Button>
           </div>
 

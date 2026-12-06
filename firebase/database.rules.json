@@ -60,6 +60,12 @@
                 "subgroup": {
                   ".validate": "newData.isNumber() && (newData.val() === 1 || newData.val() === 2)"
                 },
+                "color": {
+                  ".validate": "newData.isString() && newData.val().length <= 24 && (newData.val().matches(/^(blue|pink|green|orange|red|violet|gold)$/) || newData.val().matches(/^#[0-9a-fA-F]{6}$/))"
+                },
+                "journalDate": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)"
+                },
                 "meetings": {
                   ".validate": "newData.hasChildren()",
                   "$day": {
@@ -126,7 +132,7 @@
                 "classId"
               ],
               "$record": {
-                ".write": "auth != null && auth.uid === $uid && (auth.token.firebase.sign_in_provider === 'google.com' || (auth.token.firebase.sign_in_provider === 'password' && auth.token.aud === 'demo-dashfirebase')) && (newData.exists() || (data.exists() && !newData.parent().parent().child('timetable').child(data.child('classKey').val()).exists()))",
+                ".write": "auth != null && auth.uid === $uid && (auth.token.firebase.sign_in_provider === 'google.com' || (auth.token.firebase.sign_in_provider === 'password' && auth.token.aud === 'demo-dashfirebase')) && (newData.exists() || (data.exists() && (!newData.parent().parent().child('timetable').child(data.child('classKey').val()).exists() || (!newData.parent().parent().child('students').child(data.child('studentKey').val()).exists() && !newData.parent().parent().child('archivedStudents').child(data.child('studentKey').val()).exists()))))",
                 ".validate": "newData.hasChildren([\"id\", \"classId\", \"classKey\", \"studentId\", \"studentKey\", \"joinedOn\", \"leftOn\", \"active\", \"revision\", \"updatedAt\"]) && (!data.exists() || (newData.child('id').val() === data.child('id').val() && newData.child('classId').val() === data.child('classId').val() && newData.child('studentId').val() === data.child('studentId').val() && newData.child('joinedOn').val() === data.child('joinedOn').val())) && (newData.child('active').val() === false || newData.child('leftOn').val() === '')",
                 "id": {
                   ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length > 0 && (!data.exists() || newData.val() === data.val())"
@@ -308,7 +314,7 @@
             },
             "archivedStudents": {
               "$record": {
-                ".write": "auth != null && auth.uid === $uid && (auth.token.firebase.sign_in_provider === 'google.com' || (auth.token.firebase.sign_in_provider === 'password' && auth.token.aud === 'demo-dashfirebase')) && (newData.exists() || (data.exists() && (newData.parent().parent().child('students').child($record).exists() || !newData.parent().parent().child('timetable').child(data.child('classKey').val()).exists())))",
+                ".write": "auth != null && auth.uid === $uid && (auth.token.firebase.sign_in_provider === 'google.com' || (auth.token.firebase.sign_in_provider === 'password' && auth.token.aud === 'demo-dashfirebase')) && (newData.exists() || data.exists())",
                 ".validate": "newData.hasChildren([\"id\", \"name\", \"officialGroupId\", \"classKey\", \"removedOn\", \"revision\", \"updatedAt\"]) && data.parent().parent().child('students').child($record).exists() && !newData.parent().parent().child('students').child($record).exists()",
                 "id": {
                   ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length > 0 && (!data.exists() || newData.val() === data.val())"
@@ -351,7 +357,7 @@
                 "date"
               ],
               "$record": {
-                ".write": "auth != null && auth.uid === $uid && (auth.token.firebase.sign_in_provider === 'google.com' || (auth.token.firebase.sign_in_provider === 'password' && auth.token.aud === 'demo-dashfirebase')) && (newData.exists() || (data.exists() && (newData.parent().parent().child('lessonLogs').child($record).exists() || !newData.parent().parent().child('timetable').child(data.child('classKey').val()).exists())))",
+                ".write": "auth != null && auth.uid === $uid && (auth.token.firebase.sign_in_provider === 'google.com' || (auth.token.firebase.sign_in_provider === 'password' && auth.token.aud === 'demo-dashfirebase')) && (newData.exists() || data.exists())",
                 ".validate": "newData.hasChildren([\"classId\", \"classKey\", \"date\", \"className\", \"subject\", \"start\", \"end\", \"room\", \"notes\", \"rating\", \"lessonType\", \"lessonStatus\", \"unit\", \"lessonTitle\", \"nextClassNotes\", \"revision\", \"updatedAt\", \"archiveReason\", \"archivedAt\"]) && data.parent().parent().child('lessonLogs').child($record).exists() && !newData.parent().parent().child('lessonLogs').child($record).exists()",
                 "classId": {
                   ".validate": "newData.isString() && newData.val().length <= 80 && newData.val().length > 0"

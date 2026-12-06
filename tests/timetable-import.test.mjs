@@ -264,3 +264,40 @@ test('deleteClass removes all class residue so re-importing the same ID succeeds
   assert.equal(db.timetable[key('9_B')].revision, 1);
   assert.equal(db.timetable[key('9_B')].active, true);
 });
+
+test('matchTimetableDraftsToClasses matches existing 9B-1/9_B classes, merges duplicate rows, and avoids false already-exists collisions', () => {
+  const existing = [
+    { id: '9B-1', name: '9B-1', subject: 'English', subgroup: 1, active: true },
+    { id: '9_D', name: '9 D', subject: 'English', subgroup: 1, active: true },
+    { id: 'ECA', name: 'ECA', subject: 'ECA', activityType: 'eca', active: true },
+  ];
+  const drafts = [
+    // Duplicate rows for 9B-1 in the same extraction batch
+    { requestedId: '9B-1', name: '9B-1', subject: 'English', subgroup: 1, activityType: 'regular', meetings: [{ weekday: 1, start: '08:50', end: '09:35', room: '' }] },
+    { requestedId: '9_B', name: '9 B', subject: 'English', subgroup: 1, activityType: 'regular', meetings: [{ weekday: 2, start: '08:00', end: '08:45', room: '' }] },
+    // True split-subgroup batch where Group 1 already exists as 9_D and Group 2 is new
+    { requestedId: '9D-1', name: '9D-1', subject: 'English', subgroup: 1, activityType: 'regular', meetings: [{ weekday: 1, start: '09:40', end: '10:25', room: '' }] },
+    { requestedId: '9D-2', name: '9D-2', subject: 'English', subgroup: 2, activityType: 'regular', meetings: [{ weekday: 3, start: '09:40', end: '10:25', room: '' }] },
+    // Existing activity
+    { requestedId: 'ECA', name: 'ECA', subject: 'ECA', subgroup: null, activityType: 'eca', meetings: [{ weekday: 3, start: '12:10', end: '14:15', room: '' }] },
+  ];
+
+  const matched = matchTimetableDraftsToClasses(drafts, existing);
+  assert.equal(matched.length, 4);
+
+  const b = matched.find(c => c.targetClassId === '9B-1');
+  assert.ok(b, '9B-1 / 9 B should merge and match existing 9B-1');
+  assert.equal(b.targetMode, 'update');
+  assert.equal(b.meetings.length, 2);
+
+  const d1 = matched.find(c => c.targetClassId === '9_D');
+  assert.ok(d1, '9D-1 should match existing 9_D even when 9D-2 is also in the batch');
+  assert.equal(d1.targetMode, 'update');
+
+  const d2 = matched.find(c => c.requestedId === '9_D_g2');
+  assert.ok(d2, '9D-2 should become a new separate class 9_D_g2');
+  assert.equal(d2.targetMode, 'create');
+
+  const eca = matched.find(c => c.targetClassId === 'ECA');
+  assert.ok(eca && eca.targetMode === 'update');
+});

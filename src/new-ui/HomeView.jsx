@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {TeachingAnalysis} from '../analysis-model.js';
 import {
   Alert,
@@ -32,6 +32,12 @@ import {
   todayIso,
   weekDatesOf,
 } from './useWorkspace.js';
+import {
+  customCardColors,
+  isCustomHexColor,
+  readClassColors,
+  resolveClassColor,
+} from './class-colors.js';
 
 export function HomeView({
   data,
@@ -42,15 +48,28 @@ export function HomeView({
   onOpenSession,
   onNavigate,
   onOpenAddClass,
+  onEditClass,
   onOpenImportTimetable,
   onMutate,
 }) {
   const toast = useToast();
   const [metric, setMetric] = useState('attendance');
   const [viewMode, setViewMode] = useState('day');
+  const [editingSchedule, setEditingSchedule] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirmCheck, setDeleteConfirmCheck] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [classColors, setClassColors] = useState(() => readClassColors());
+
+  useEffect(() => {
+    const sync = () => setClassColors(readClassColors());
+    window.addEventListener('dashfirebase:class-colors', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('dashfirebase:class-colors', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   const activeClasses = useMemo(
     () => (data.classes || []).filter((c) => c.active).sort((a, b) => a.name.localeCompare(b.name)),
@@ -98,6 +117,19 @@ export function HomeView({
     const events = [];
     for (const iso of visibleDates) {
       for (const {cls, meeting, log, checklist} of meetingsForDate(iso)) {
+        const hasLog = Boolean(log);
+        const hasAttendance = Boolean(checklist);
+        const status = hasLog && hasAttendance ? 'complete' : (hasLog || hasAttendance) ? 'partial' : 'none';
+        const statusLabel =
+          hasLog && hasAttendance
+            ? 'Fully logged'
+            : hasAttendance
+              ? 'Attendance only'
+              : hasLog
+                ? 'Lesson log only'
+                : 'Not logged';
+        const resolvedColor = resolveClassColor(cls, classColors, accentFor);
+        const custom = isCustomHexColor(resolvedColor) ? customCardColors(resolvedColor) : null;
         events.push({
           id: `${cls.id}_${iso}`,
           classId: cls.id,
@@ -106,8 +138,11 @@ export function HomeView({
           end: meeting.end || '09:00',
           title: cls.subgroup ? `${cls.name} · G${cls.subgroup}` : cls.name,
           subtitle: meeting.room || cls.subject,
-          color: accentFor(cls.id),
-          logged: Boolean(log || checklist),
+          color: custom ? 'custom' : resolvedColor,
+          customStyle: custom ? custom.cssVars : undefined,
+          status,
+          statusLabel,
+          logged: hasLog && hasAttendance,
         });
       }
     }
@@ -117,7 +152,7 @@ export function HomeView({
     const hh = Number(parts.find((p) => p.type === 'hour')?.value || 0);
     const mm = Number(parts.find((p) => p.type === 'minute')?.value || 0);
     return {days, events, nowMinutes: hh * 60 + mm};
-  }, [weekDates, activeClasses, data.logs, data.checklists, searchQuery]);
+  }, [weekDates, activeClasses, data.logs, data.checklists, searchQuery, classColors]);
 
   // Weekly goal percentage: logged meetings / scheduled meetings this week
   const weekStats = useMemo(() => {
@@ -212,6 +247,7 @@ export function HomeView({
         tone: 'info',
       });
       setDeleteOpen(false);
+      setEditingSchedule(false);
     } catch (e) {
       toast({title: 'Delete failed', message: e?.message || 'Could not clear timetable.', tone: 'danger'});
     } finally {
@@ -231,8 +267,35 @@ export function HomeView({
 
       {/* Schedule controls + Week strip */}
       <Card
+        className="nu-schedule-card"
         title={`Schedule · ${formatLongDate(selectedDate)}`}
         action={
+          <div className="nu-row" style={{gap: 6}}>
+            {scheduledClasses.length > 0 && (
+              <IconButton
+                size="sm"
+                variant={editingSchedule ? 'primary' : 'filled'}
+                svgIcon={editingSchedule ? 'check' : 'edit'}
+                label={editingSchedule ? 'Done editing schedule' : 'Edit schedule'}
+                title={editingSchedule ? 'Done editing' : 'Edit class timings'}
+                aria-pressed={editingSchedule}
+                onClick={() => setEditingSchedule((v) => !v)}
+              />
+            )}
+            {scheduledClasses.length > 0 && (
+              <IconButton
+                size="sm"
+                variant="danger-soft"
+                svgIcon="trash"
+                label="Delete timetable"
+                title="Delete timetable"
+                onClick={openDeleteTimetable}
+              />
+            )}
+          </div>
+        }
+      >
+        <div className="nu-stack nu-stack--sm">
           <div className="nu-row">
             <IconButton size="sm" variant="filled" svgIcon="chevronLeft" label="Previous week" onClick={() => onSelectDate(addDays(selectedDate, -7))} />
             <Button size="sm" variant="secondary" onClick={() => onSelectDate(todayIso())}>Today</Button>
@@ -245,38 +308,45 @@ export function HomeView({
               options={[{value: 'day', label: 'Day'}, {value: 'week', label: 'Week'}]}
             />
             <Button size="sm" variant="secondary" icon="upload" onClick={onOpenImportTimetable}>Import timetable</Button>
-            {scheduledClasses.length > 0 && (
-              <Button size="sm" variant="danger-soft" onClick={openDeleteTimetable}>Delete timetable</Button>
-            )}
             <Button size="sm" icon="plus" onClick={onOpenAddClass}>Add class</Button>
           </div>
-        }
-      >
-        <div className="nu-stack nu-stack--sm">
-          <div className="nu-week-strip">
-            {weekDates.map((d) => {
-              const count = meetingsForDate(d).length;
-              return (
-                <button
-                  key={d}
-                  type="button"
-                  className="nu-week-day"
-                  aria-current={d === selectedDate ? 'date' : undefined}
-                  onClick={() => onSelectDate(d)}
-                >
-                  <span className="nu-week-day__name">{formatDayShort(d)}</span>
-                  <span className="nu-week-day__num">{Number(d.slice(8, 10))}</span>
-                  <span className="nu-week-day__count">{count} {count === 1 ? 'class' : 'classes'}</span>
-                </button>
-              );
-            })}
-          </div>
+          {viewMode === 'day' && (
+            <div className="nu-week-strip">
+              {weekDates.map((d) => {
+                const count = meetingsForDate(d).length;
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    className="nu-week-day"
+                    aria-current={d === selectedDate ? 'date' : undefined}
+                    onClick={() => onSelectDate(d)}
+                  >
+                    <span className="nu-week-day__name">{formatDayShort(d)}</span>
+                    <span className="nu-week-day__num">{Number(d.slice(8, 10))}</span>
+                    <span className="nu-week-day__count">{count} {count === 1 ? 'class' : 'classes'}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {viewMode === 'day' ? (
             todayMeetings.length ? (
               <div className="nu-grid-even">
-                {todayMeetings.map(({cls, meeting, log, checklist}) => (
-                  <div key={cls.id} className="nu-class-card" style={{background: 'var(--edu-color-surface-muted)'}}>
+                {todayMeetings.map(({cls, meeting, log, checklist}) => {
+                  const resolvedColor = resolveClassColor(cls, classColors, accentFor);
+                  const custom = isCustomHexColor(resolvedColor) ? customCardColors(resolvedColor) : null;
+                  const hasExplicitColor = Boolean(cls.color || classColors[cls.id]);
+                  const presetBg = !custom && hasExplicitColor
+                    ? `var(--edu-${resolvedColor}-tint, var(--edu-color-surface-muted))`
+                    : 'var(--edu-color-surface-muted)';
+                  return (
+                  <div
+                    key={cls.id}
+                    className={`nu-class-card${custom ? ' nu-day-card--custom' : ''}`}
+                    style={custom ? custom.cssVars : {background: presetBg}}
+                  >
                     <div className="nu-class-card__head">
                       <div>
                         <div className="nu-row" style={{gap: 6}}>
@@ -287,9 +357,24 @@ export function HomeView({
                         </div>
                         <div className="edu-meta">{cls.subject} · {meeting.start}–{meeting.end}{meeting.room ? ` · ${meeting.room}` : ''}</div>
                       </div>
-                      {log ? <LessonStatusBadge status={log.lessonStatus || 'Done'} /> : <Badge tone="info">Unlogged</Badge>}
+                      {editingSchedule ? (
+                        <IconButton
+                          size="sm"
+                          variant="filled"
+                          rounded
+                          svgIcon="edit"
+                          label={`Edit ${cls.name} schedule`}
+                          title="Edit class schedule"
+                          style={!custom ? {background: 'var(--edu-color-surface)', border: '1px solid var(--edu-color-border)'} : undefined}
+                          onClick={() => onEditClass?.(cls)}
+                        />
+                      ) : log ? (
+                        <LessonStatusBadge status={log.lessonStatus || 'Done'} />
+                      ) : (
+                        <Badge tone="info">Unlogged</Badge>
+                      )}
                     </div>
-                    <div className="nu-row nu-row--between">
+                    <div className="nu-row nu-row--between" style={{marginTop: 'auto', paddingTop: 4}}>
                       <span className="edu-small">
                         {checklist ? `${checklist.recordCount} marks saved` : 'Attendance not taken yet'}
                       </span>
@@ -298,7 +383,8 @@ export function HomeView({
                       </Button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <EmptyState
@@ -315,9 +401,20 @@ export function HomeView({
               events={weekCalData.events}
               selectedDate={selectedDate}
               today={todayIso()}
+              bellSchedule={data.gradingSettings || {}}
               nowMinutes={weekCalData.nowMinutes}
               onSelectDate={onSelectDate}
               onSelectEvent={(ev) => onOpenSession(ev.classId, ev.date)}
+              onEditEvent={
+                editingSchedule
+                  ? (ev) => {
+                      const cls = activeClasses.find((c) => c.id === ev.classId);
+                      if (cls) onEditClass?.(cls);
+                    }
+                  : undefined
+              }
+              onPrevWeek={() => onSelectDate(addDays(selectedDate, -7))}
+              onNextWeek={() => onSelectDate(addDays(selectedDate, 7))}
             />
           )}
         </div>

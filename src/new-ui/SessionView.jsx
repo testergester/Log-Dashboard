@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {lessonEnrollments} from '../roster-model.js';
 import {
   Alert,
@@ -11,6 +11,7 @@ import {
   Divider,
   EmptyState,
   Field,
+  IconButton,
   Input,
   LessonStatusBadge,
   Modal,
@@ -18,6 +19,7 @@ import {
   ScrollArea,
   Select,
   Stepper,
+  SvgIcon,
   Table,
   Textarea,
   useToast,
@@ -29,6 +31,90 @@ function studentMatchesSubgroup(student, subgroup) {
   const map = student?.subjectGroups || student?.groups;
   if (!map || typeof map !== 'object') return false;
   return Object.values(map).some((v) => Number(v) === Number(subgroup));
+}
+
+function StudentNoteCell({studentName, value, onChange}) {
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const wrapRef = useRef(null);
+  const inputRef = useRef(null);
+
+  const open = hovered || pinned || focused;
+  const hasNote = Boolean(value && value.trim());
+
+  useEffect(() => {
+    if (!pinned) return undefined;
+    const onPointerDown = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) {
+        setPinned(false);
+        setHovered(false);
+        setFocused(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [pinned]);
+
+  const handleToggle = () => {
+    if (pinned) {
+      setPinned(false);
+      setHovered(false);
+      setFocused(false);
+    } else {
+      setPinned(true);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`nu-note-anchor${open ? ' is-open' : ''}`}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <IconButton
+        size="sm"
+        rounded
+        variant={hasNote || open ? 'filled' : 'neutral'}
+        icon="chat"
+        label={hasNote ? `Edit note for ${studentName}` : `Add note for ${studentName}`}
+        title={hasNote ? value : `Add note for ${studentName}`}
+        aria-expanded={open}
+        onClick={handleToggle}
+      >
+        {hasNote && <span className="nu-note-dot" aria-hidden="true" />}
+      </IconButton>
+
+      {open && (
+        <div className="nu-note-popover">
+          <div className="nu-note-popover__box">
+            <Input
+              ref={inputRef}
+              className="nu-note-input"
+              maxLength={300}
+              placeholder={`Note for ${studentName}…`}
+              value={value}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' || e.key === 'Enter') {
+                  e.preventDefault();
+                  setPinned(false);
+                  setHovered(false);
+                  setFocused(false);
+                  inputRef.current?.blur();
+                }
+              }}
+              onChange={(e) => onChange(e.target.value)}
+              aria-label={`Note for ${studentName}`}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function SessionView({data, classId, date, onChangeDate, onBack, onMutate}) {
@@ -105,6 +191,11 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
   const [saving, setSaving] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiveReason, setArchiveReason] = useState('');
+  const [prevIdx, setPrevIdx] = useState(0);
+
+  useEffect(() => {
+    setPrevIdx(0);
+  }, [classId, date]);
 
   useEffect(() => {
     setRows(initialRows);
@@ -128,9 +219,11 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
   }, [data.students, rows]);
 
   const previousLogs = useMemo(
-    () => (data.logs || []).filter((l) => l.classId === classId && l.date !== date).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8),
+    () => (data.logs || []).filter((l) => l.classId === classId && l.date !== date).sort((a, b) => b.date.localeCompare(a.date)),
     [data.logs, classId, date],
   );
+  const safePrevIdx = Math.min(prevIdx, Math.max(0, previousLogs.length - 1));
+  const activePrevLog = previousLogs[safePrevIdx] || null;
 
   if (!cls) {
     return (
@@ -301,14 +394,12 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
                 {
                   key: 'note',
                   header: 'Note',
+                  numeric: true,
                   render: (r) => (
-                    <Input
-                      className="nu-note-input"
-                      maxLength={300}
-                      placeholder="Observation…"
+                    <StudentNoteCell
+                      studentName={r.name}
                       value={r.note}
-                      onChange={(e) => updateRow(r.studentId, {note: e.target.value})}
-                      aria-label={`Note for ${r.name}`}
+                      onChange={(note) => updateRow(r.studentId, {note})}
                     />
                   ),
                 },
@@ -340,8 +431,97 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
           )}
         </Card>
 
-        {/* Lesson Log + Previous Lessons */}
+        {/* Previous Lessons + Lesson Log */}
         <div className="nu-stack">
+          <Card title="Previous Lessons">
+            {activePrevLog ? (
+              <div className="nu-stack nu-stack--sm">
+                <div className="nu-prev-card">
+                  <div className="nu-prev-card__top">
+                    <button
+                      type="button"
+                      className="edu-link nu-prev-card__date"
+                      onClick={() => onChangeDate(activePrevLog.date)}
+                      title="Open this lesson date"
+                    >
+                      {formatLongDate(activePrevLog.date)}
+                    </button>
+                  </div>
+
+                  <div className="nu-prev-card__meta-row">
+                    <div className="nu-prev-card__badges">
+                      <Badge tone="info">{activePrevLog.lessonType || 'Lesson'}</Badge>
+                      {activePrevLog.unit && <Badge>{activePrevLog.unit}</Badge>}
+                      <LessonStatusBadge status={activePrevLog.lessonStatus || 'Done'} />
+                    </div>
+                    <div className="nu-prev-rating">
+                      <span className="nu-prev-rating__full">
+                        <Rating value={Number(activePrevLog.rating || 0)} readOnly size="sm" />
+                      </span>
+                      <span
+                        className={`nu-prev-rating__compact${Number(activePrevLog.rating || 0) > 0 ? ' is-rated' : ''}`}
+                        aria-label={Number(activePrevLog.rating || 0) > 0 ? `Rated ${activePrevLog.rating} of 5` : 'Not rated'}
+                      >
+                        <SvgIcon name="star" size={14} />
+                        <span>{Number(activePrevLog.rating || 0)}/5</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="nu-prev-card__title">
+                    {activePrevLog.lessonTitle || activePrevLog.unit || activePrevLog.lessonType || 'Untitled lesson'}
+                  </div>
+
+                  <div className="nu-prev-card__section">
+                    <div className="nu-prev-card__label">Notes</div>
+                    <p className={`nu-prev-card__body${!activePrevLog.notes ? ' is-empty' : ''}`}>
+                      {activePrevLog.notes || 'No lesson notes recorded.'}
+                    </p>
+                  </div>
+
+                  <div className="nu-prev-card__next">
+                    <div className="nu-prev-card__label">Next-Class Notes</div>
+                    <p className={`nu-prev-card__body${!activePrevLog.nextClassNotes ? ' is-empty' : ''}`}>
+                      {activePrevLog.nextClassNotes || 'No next-class notes.'}
+                    </p>
+                  </div>
+                </div>
+
+                {previousLogs.length > 1 && (
+                  <div className="nu-prev-nav">
+                    <span className="nu-prev-counter" aria-live="polite">
+                      {safePrevIdx + 1} / {previousLogs.length}
+                    </span>
+                    <div className="nu-row" style={{gap: 6}}>
+                      <IconButton
+                        size="sm"
+                        rounded
+                        variant="filled"
+                        svgIcon="chevronUp"
+                        label="Newer lesson"
+                        title="Newer lesson"
+                        disabled={safePrevIdx <= 0}
+                        onClick={() => setPrevIdx((i) => Math.max(0, i - 1))}
+                      />
+                      <IconButton
+                        size="sm"
+                        rounded
+                        variant="filled"
+                        svgIcon="chevronDown"
+                        label="Older lesson"
+                        title="Older lesson"
+                        disabled={safePrevIdx >= previousLogs.length - 1}
+                        onClick={() => setPrevIdx((i) => Math.min(previousLogs.length - 1, i + 1))}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="edu-small">No earlier lessons logged for this group yet.</p>
+            )}
+          </Card>
+
           <Card
             title="Lesson Notes"
             action={existingLog && <Button size="sm" variant="danger-soft" icon="archive" onClick={() => setArchiveOpen(true)}>Archive</Button>}
@@ -395,26 +575,6 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
                 <Textarea maxLength={2000} style={{minHeight: 76}} value={nextClassNotes} onChange={(e) => setNextClassNotes(e.target.value)} placeholder="Prep reminders for next session…" />
               </Field>
             </div>
-          </Card>
-
-          <Card title="Previous Lessons">
-            {previousLogs.length ? (
-              <ScrollArea maxHeight={260}>
-                {previousLogs.map((l) => (
-                  <div key={l.date} className="nu-history-item">
-                    <div className="nu-history-item__head">
-                      <button type="button" className="edu-link" onClick={() => onChangeDate(l.date)}>
-                        {l.date} · {l.lessonTitle || l.unit || l.lessonType}
-                      </button>
-                      <LessonStatusBadge status={l.lessonStatus || 'Done'} />
-                    </div>
-                    {l.notes && <p className="nu-history-item__body">{l.notes}</p>}
-                  </div>
-                ))}
-              </ScrollArea>
-            ) : (
-              <p className="edu-small">No earlier lessons logged for this group yet.</p>
-            )}
           </Card>
         </div>
       </div>

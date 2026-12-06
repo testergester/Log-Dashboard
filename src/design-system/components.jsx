@@ -9,6 +9,7 @@
  */
 import React, {createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {Icon, SvgIcon, medals} from './icons.jsx';
+import {buildBellPeriods} from '../grading-rules.js';
 import welcomeArt from './assets/welcome-illustration.png';
 import waveEmoji from './assets/wave.png';
 
@@ -71,16 +72,16 @@ export const AppShell = ({sidebar, rail, children, className}) => (
 );
 
 export const Logo = ({label = 'Edulog', href = '#'}) => (
-  <a className="edu-logo" href={href}><Icon name="logo" />{label}</a>
+  <a className="edu-logo" href={href}><Icon name="logo" /><span className="edu-logo__text">{label}</span></a>
 );
 
-export function Sidebar({children, footer, logo = <Logo />, label = 'Main'}) {
+export function Sidebar({children, footer, logo = <Logo />, label = 'Main', collapsible = false}) {
   return (
-    <aside className="edu-sidebar">
+    <aside className={cx('edu-sidebar', collapsible && 'edu-sidebar--collapsible')}>
       {logo}
       <nav className="edu-nav" aria-label={label}>
-        {children}
-        {footer}
+        <div className="edu-nav__links">{children}</div>
+        {footer && <div className="edu-nav__footer">{footer}</div>}
       </nav>
     </aside>
   );
@@ -91,17 +92,19 @@ export const Rail = ({children, className}) => <aside className={cx('edu-rail', 
 /** Sidebar link. icon = Figma icon name. tone="danger" for Sign out. */
 export function NavItem({icon, children, active, count, tone, href, onClick, ...rest}) {
   const Tag = href ? 'a' : 'button';
+  const textLabel = typeof children === 'string' ? children : undefined;
   return (
     <Tag
       className={cx('edu-nav-item', tone === 'danger' && 'edu-nav-item--danger')}
       aria-current={active ? 'page' : undefined}
+      aria-label={rest['aria-label'] || textLabel}
       href={href}
       type={href ? undefined : 'button'}
       onClick={onClick}
       {...rest}
     >
       {icon && <Icon name={icon} />}
-      <span>{children}</span>
+      <span className="edu-nav-item__label">{children}</span>
       {count ? <CountBadge>{count}</CountBadge> : null}
     </Tag>
   );
@@ -109,20 +112,108 @@ export function NavItem({icon, children, active, count, tone, href, onClick, ...
 
 export const TopBar = ({children}) => <header className="edu-topbar">{children}</header>;
 
-export function SearchField({placeholder = 'Search Courses, Documents, Activities...', label = 'Search', muted, className, ...rest}) {
+export function SearchField({
+  placeholder = 'Search Courses, Documents, Activities...',
+  label = 'Search',
+  muted,
+  collapsible = true,
+  className,
+  value,
+  onKeyDown,
+  ...rest
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const rootRef = useRef(null);
+  const inputRef = useRef(null);
+  const triggerRef = useRef(null);
+
+  const hasValue = Boolean(value && String(value).trim());
+
+  const openSearch = () => {
+    setExpanded(true);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const closeSearch = ({restoreFocus = false} = {}) => {
+    setExpanded(false);
+    if (restoreFocus) {
+      requestAnimationFrame(() => triggerRef.current?.focus());
+    }
+  };
+
+  useEffect(() => {
+    if (!expanded) return undefined;
+    const onPointerDown = (e) => {
+      if (rootRef.current && !rootRef.current.contains(e.target)) {
+        setExpanded(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [expanded]);
+
+  const handleKeyDown = (e) => {
+    onKeyDown?.(e);
+    if (!e.defaultPrevented && e.key === 'Escape' && expanded) {
+      e.preventDefault();
+      closeSearch({restoreFocus: true});
+    }
+  };
+
   return (
-    <label className={cx('edu-search', muted && 'edu-search--muted', className)}>
-      <Icon name="search" />
-      <span className="edu-visually-hidden">{label}</span>
-      <input type="search" placeholder={placeholder} {...rest} />
-    </label>
+    <div
+      ref={rootRef}
+      className={cx(
+        'edu-search',
+        muted && 'edu-search--muted',
+        collapsible && 'edu-search--collapsible',
+        expanded && 'is-expanded',
+        className,
+      )}
+    >
+      {collapsible && (
+        <button
+          ref={triggerRef}
+          type="button"
+          className="edu-search__trigger"
+          aria-label={hasValue ? `${label} (active filter)` : label}
+          aria-expanded={expanded}
+          onClick={openSearch}
+        >
+          <Icon name="search" />
+          {hasValue && <span className="edu-search__dot" aria-hidden="true" />}
+        </button>
+      )}
+      <label className="edu-search__field">
+        <Icon name="search" />
+        <span className="edu-visually-hidden">{label}</span>
+        <input
+          ref={inputRef}
+          type="search"
+          placeholder={placeholder}
+          value={value}
+          onKeyDown={handleKeyDown}
+          {...rest}
+        />
+      </label>
+      {collapsible && (
+        <button
+          type="button"
+          className="edu-search__close"
+          aria-label="Close search"
+          onClick={() => closeSearch({restoreFocus: true})}
+        >
+          <SvgIcon name="close" />
+        </button>
+      )}
+    </div>
   );
 }
 
-export function IconButton({label, icon, svgIcon, dot, variant, size, className, children, ...rest}) {
+export function IconButton({label, icon, svgIcon, dot, variant, size, rounded, className, children, ...rest}) {
   return (
     <button type="button" aria-label={label}
-      className={cx('edu-icon-btn', variant && `edu-icon-btn--${variant}`, size === 'sm' && 'edu-icon-btn--sm', className)} {...rest}>
+      className={cx('edu-icon-btn', variant && `edu-icon-btn--${variant}`, size === 'sm' && 'edu-icon-btn--sm', rounded && 'edu-icon-btn--round', className)} {...rest}>
       {icon && <Icon name={icon} />}
       {svgIcon && <SvgIcon name={svgIcon} />}
       {children}
@@ -339,9 +430,9 @@ export function Calendar({title, month: controlledMonth, defaultMonth = new Date
 }
 
 /** Smooth area chart (Performance card). data: [{label, value}] */
-export function AreaChart({data, min = 0, max = 4, step = 0.5, height = 250, width = 414, label = 'Chart'}) {
+export function AreaChart({data, min = 0, max = 4, step = 0.5, height = 250, width = 414, pad: padOverride, label = 'Chart'}) {
   const gradId = useId().replace(/:/g, '');
-  const pad = {l: 28, r: 8, t: 8, b: 22};
+  const pad = {l: 28, r: 8, t: 8, b: 22, ...padOverride};
   const iw = width - pad.l - pad.r; const ih = height - pad.t - pad.b;
   const X = (i) => pad.l + (data.length === 1 ? iw / 2 : (i / (data.length - 1)) * iw);
   const Y = (v) => pad.t + ih - ((v - min) / (max - min)) * ih;
@@ -605,9 +696,24 @@ export function StatCard({label, value, delta, down, icon = 'chart', color = 'bl
   );
 }
 
-export function Rating({value = 0, onChange, max = 5, label = 'Rating'}) {
+export function Rating({value = 0, onChange, max = 5, label = 'Rating', readOnly = false, size}) {
+  if (readOnly) {
+    return (
+      <div
+        className={cx('edu-rating', 'edu-rating--readonly', size === 'sm' && 'edu-rating--sm')}
+        role="img"
+        aria-label={value > 0 ? `Rated ${value} of ${max}` : 'Not rated'}
+      >
+        {Array.from({length: max}, (_, i) => i + 1).map((n) => (
+          <span key={n} className={cx('edu-rating__star', n <= value && 'is-on')} aria-hidden="true">
+            <SvgIcon name="star" />
+          </span>
+        ))}
+      </div>
+    );
+  }
   return (
-    <div className="edu-rating" role="radiogroup" aria-label={label}>
+    <div className={cx('edu-rating', size === 'sm' && 'edu-rating--sm')} role="radiogroup" aria-label={label}>
       {Array.from({length: max}, (_, i) => i + 1).map((n) => (
         <button key={n} type="button" role="radio" aria-checked={value === n} aria-label={`${n} of ${max}`} className={n <= value ? 'is-on' : undefined}
           onClick={() => onChange?.(value === n ? 0 : n)}><SvgIcon name="star" /></button>
@@ -688,15 +794,55 @@ export function WeekCalendar({
   events = [],
   selectedDate,
   today,
+  bellSchedule,
   startHour: propStart,
   endHour: propEnd,
   hourHeight = 64,
   nowMinutes,
   onSelectDate,
   onSelectEvent,
+  onEditEvent,
+  onPrevWeek,
+  onNextWeek,
   label = 'Weekly schedule',
 }) {
-  const {startHour, endHour} = useMemo(() => {
+  const bellInfo = useMemo(() => {
+    if (!bellSchedule) return null;
+    const built = buildBellPeriods(bellSchedule);
+    const all = [...built.morning, ...built.afternoon].map((p) => ({
+      ...p,
+      startMin: toMinutes(p.start),
+      endMin: toMinutes(p.end),
+    }));
+    const shiftStartMin = built.afternoon.length ? toMinutes(built.afternoon[0].start) : null;
+    const stride = built.schedule.periodMinutes + built.schedule.breakMinutes;
+    return {all, shiftStartMin, stride};
+  }, [bellSchedule]);
+
+  const {startMin, endMin, hours, visiblePeriods} = useMemo(() => {
+    if (bellInfo && bellInfo.all.length) {
+      let minM = propStart != null ? propStart * 60 : bellInfo.all[0].startMin;
+      let maxM = propEnd != null
+        ? propEnd * 60
+        : Math.max(
+            bellInfo.shiftStartMin != null ? bellInfo.shiftStartMin + bellInfo.stride * 3 : 16 * 60,
+            16 * 60,
+          );
+      for (const ev of events) {
+        const s = toMinutes(ev.start);
+        const e = toMinutes(ev.end);
+        if (propStart == null && s < minM) minM = Math.max(0, s);
+        if (propEnd == null && e > maxM) maxM = Math.min(24 * 60, e);
+      }
+      const vis = bellInfo.all.filter((p) => p.startMin >= minM && p.startMin < maxM);
+      if (vis.length) {
+        const lastSlotEnd = vis[vis.length - 1].startMin + bellInfo.stride;
+        if (propEnd == null && lastSlotEnd > maxM) maxM = Math.min(24 * 60, lastSlotEnd);
+      }
+      if (maxM <= minM) maxM = Math.min(24 * 60, minM + 8 * 60);
+      return {startMin: minM, endMin: maxM, hours: [], visiblePeriods: vis};
+    }
+
     let minH = propStart ?? 8;
     let maxH = propEnd ?? 16;
     for (const ev of events) {
@@ -706,70 +852,186 @@ export function WeekCalendar({
       if (propEnd == null && e > maxH) maxH = Math.min(24, e);
     }
     if (maxH <= minH) maxH = Math.min(24, minH + 8);
-    return {startHour: minH, endHour: maxH};
-  }, [events, propStart, propEnd]);
+    const hrs = Array.from({length: maxH - minH}, (_, i) => minH + i);
+    return {startMin: minH * 60, endMin: maxH * 60, hours: hrs, visiblePeriods: []};
+  }, [bellInfo, events, propStart, propEnd]);
 
-  const hours = Array.from({length: endHour - startHour}, (_, i) => startHour + i);
-  const totalHeight = hours.length * hourHeight;
-  const startMin = startHour * 60;
   const pxPerMin = hourHeight / 60;
+  const totalHeight = Math.round((endMin - startMin) * pxPerMin);
+  const usePeriods = visiblePeriods.length > 0;
+  const shiftDividerTop =
+    usePeriods &&
+    bellInfo?.shiftStartMin != null &&
+    bellInfo.shiftStartMin > startMin &&
+    bellInfo.shiftStartMin < endMin
+      ? (bellInfo.shiftStartMin - startMin) * pxPerMin
+      : null;
 
   return (
     <div
-      className="edu-week-cal edu-scroll"
+      className={cx('edu-week-cal', usePeriods && 'edu-week-cal--periods')}
       role="region"
       aria-label={label}
-      style={{'--edu-week-cols': days.length || 6, '--edu-hour-h': `${hourHeight}px`, paddingRight: 0}}
+      style={{'--edu-week-cols': days.length || 6, '--edu-hour-h': `${hourHeight}px`}}
     >
       <div className="edu-week-cal__inner">
         <div className="edu-week-cal__head">
-          <div className="edu-week-cal__corner">Time</div>
-          {days.map((d) => (
-            <button
-              key={d.iso}
-              type="button"
-              className={cx('edu-week-cal__day-head', d.iso === selectedDate && 'is-selected')}
-              aria-current={d.iso === today ? 'date' : undefined}
-              onClick={() => onSelectDate?.(d.iso)}
-            >
-              <span className="edu-week-cal__day-name">{d.label}</span>
-              <span className="edu-week-cal__day-num">{d.dayNum}</span>
-            </button>
-          ))}
+          <div className="edu-week-cal__corner">
+            {onPrevWeek && (
+              <button
+                type="button"
+                className="edu-week-cal__nav-btn"
+                aria-label="Previous week"
+                title="Previous week"
+                onClick={onPrevWeek}
+              >
+                <SvgIcon name="chevronLeft" />
+              </button>
+            )}
+          </div>
+          {days.map((d, idx) => {
+            const isLast = idx === days.length - 1;
+            const isToday = d.iso === today;
+            const isSelected = d.iso === selectedDate;
+            return (
+              <div
+                key={d.iso}
+                className={cx(
+                  'edu-week-cal__day-cell',
+                  isToday && 'is-today',
+                  isSelected && 'is-selected',
+                )}
+              >
+                <button
+                  type="button"
+                  className={cx('edu-week-cal__day-head', isSelected && 'is-selected')}
+                  aria-current={isToday ? 'date' : undefined}
+                  onClick={() => onSelectDate?.(d.iso)}
+                >
+                  <span className="edu-week-cal__day-name">{d.label}</span>
+                  <span className="edu-week-cal__day-num">{d.dayNum}</span>
+                </button>
+                {isLast && onNextWeek && (
+                  <button
+                    type="button"
+                    className="edu-week-cal__nav-btn edu-week-cal__nav-btn--next"
+                    aria-label="Next week"
+                    title="Next week"
+                    onClick={onNextWeek}
+                  >
+                    <SvgIcon name="chevronRight" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
 
         <div className="edu-week-cal__body" style={{height: totalHeight}}>
+          {usePeriods && (
+            <div className="edu-week-cal__grid-lines" aria-hidden="true">
+              {visiblePeriods.map((p, idx) =>
+                idx === 0 ? null : (
+                  <div
+                    key={`line-${p.shift}-${p.number}`}
+                    className="edu-week-cal__period-line"
+                    style={{top: (p.startMin - startMin) * pxPerMin}}
+                  />
+                ),
+              )}
+            </div>
+          )}
+
+          {shiftDividerTop != null && (
+            <div
+              className="edu-week-cal__shift-divider"
+              style={{top: shiftDividerTop}}
+              aria-hidden="true"
+            />
+          )}
+
           <div className="edu-week-cal__gutter" aria-hidden="true">
-            {hours.map((h) => (
-              <div key={h} className="edu-week-cal__hour-label">{`${String(h).padStart(2, '0')}:00`}</div>
-            ))}
+            {usePeriods
+              ? visiblePeriods.map((p) => (
+                  <div
+                    key={`${p.shift}-${p.number}`}
+                    className="edu-week-cal__period-cell"
+                    style={{
+                      top: (p.startMin - startMin) * pxPerMin,
+                      height: bellInfo.stride * pxPerMin,
+                    }}
+                  >
+                    <span className="edu-week-cal__time">{p.start}</span>
+                    <span className="edu-week-cal__period">{`Period ${p.number}`}</span>
+                  </div>
+                ))
+              : hours.map((h) => (
+                  <div key={h} className="edu-week-cal__hour-label">{`${String(h).padStart(2, '0')}:00`}</div>
+                ))}
           </div>
 
           {days.map((d) => {
             const dayEvents = events.filter((ev) => ev.date === d.iso);
-            const showNow = d.iso === today && typeof nowMinutes === 'number' && nowMinutes >= startMin && nowMinutes <= endHour * 60;
+            const showNow = d.iso === today && typeof nowMinutes === 'number' && nowMinutes >= startMin && nowMinutes <= endMin;
             return (
               <div key={d.iso} className={cx('edu-week-cal__col', d.iso === selectedDate && 'is-selected')}>
                 {showNow && <div className="edu-week-cal__now" style={{top: (nowMinutes - startMin) * pxPerMin}} aria-hidden="true" />}
                 {dayEvents.map((ev) => {
                   const s = Math.max(startMin, toMinutes(ev.start));
-                  const e = Math.min(endHour * 60, Math.max(s + 25, toMinutes(ev.end)));
+                  const e = Math.min(endMin, Math.max(s + 25, toMinutes(ev.end)));
                   const top = (s - startMin) * pxPerMin + 2;
                   const height = Math.max(36, (e - s) * pxPerMin - 4);
+                  const dotStatus = ev.status ?? (ev.logged ? 'complete' : 'none');
+                  const dotTitle =
+                    ev.statusLabel ||
+                    (dotStatus === 'complete'
+                      ? 'Fully logged'
+                      : dotStatus === 'partial'
+                        ? 'Partially logged'
+                        : 'Not logged');
+                  const isCustomColor = Boolean(ev.customStyle);
                   return (
-                    <button
+                    <div
                       key={ev.id}
-                      type="button"
-                      className={cx('edu-week-cal__event', `edu-week-cal__event--${ev.color || 'blue'}`)}
-                      style={{top, height}}
-                      onClick={() => onSelectEvent?.(ev)}
+                      className={cx(
+                        'edu-week-cal__event',
+                        isCustomColor ? 'edu-week-cal__event--custom' : `edu-week-cal__event--${ev.color || 'blue'}`,
+                        onEditEvent && 'edu-week-cal__event--editable',
+                      )}
+                      style={{top, height, ...(ev.customStyle || {})}}
                     >
-                      <span className="edu-week-cal__event-title">
-                        {ev.logged && <span className="edu-week-cal__event-dot" title="Logged" />}
-                        <span>{ev.title}</span>
-                      </span>
-                      <span className="edu-week-cal__event-meta">{ev.start}–{ev.end}{ev.subtitle ? ` · ${ev.subtitle}` : ''}</span>
-                    </button>
+                      <button
+                        type="button"
+                        className="edu-week-cal__event-main"
+                        onClick={() => (onEditEvent ? onEditEvent(ev) : onSelectEvent?.(ev))}
+                      >
+                        {!onEditEvent && (
+                          <span
+                            className={cx('edu-week-cal__event-dot', `edu-week-cal__event-dot--${dotStatus}`)}
+                            data-edu-tooltip={dotTitle}
+                            aria-label={dotTitle}
+                          />
+                        )}
+                        <span className="edu-week-cal__event-title">
+                          <span>{ev.title}</span>
+                        </span>
+                        <span className="edu-week-cal__event-meta">{ev.start}–{ev.end}{ev.subtitle ? ` · ${ev.subtitle}` : ''}</span>
+                      </button>
+                      {onEditEvent && (
+                        <button
+                          type="button"
+                          className="edu-week-cal__event-edit"
+                          aria-label={`Edit ${ev.title} schedule`}
+                          title="Edit class schedule"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onEditEvent(ev);
+                          }}
+                        >
+                          <SvgIcon name="edit" size={13} />
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>

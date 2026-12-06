@@ -13,10 +13,20 @@ export const MAX_NAME_LENGTH = 150;
 export const MAX_FILENAME_LENGTH = 240;
 
 const COMPOUND_SIG = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
-const SHEET_NAME = 'Журнал предмета';
-const STUDENT_HEADER = 'фамилия и имя ученика';
-const CLASS_HEADER = /^Класс:\s*(1[01]|[1-9])\s*[-– ]\s*([A-L])\s*(?:\(\s*([12])\s*-\s*(?:gruh|guruh)\s*\)\s*)?(20\d{2})\s*\/\s*(20\d{2})\s*учебный год$/iu;
-const FILENAME_RE = /^(1[01]|[1-9])\s*[-– ]\s*([A-L])(?:\s*(?:\(\s*([12])\s*-\s*(?:gruh|guruh)\s*\)|[-–]\s*([12])\s*-\s*(?:gruh|guruh)))?(?:[-–].*|\.xls)$/iu;
+const SHEET_NAMES = ['Журнал предмета', 'Fan jurnali', 'Фан журнали'];
+const STUDENT_HEADERS = new Set([
+  'фамилия и имя ученика',
+  "o'quvchining ism va familiyasi",
+  "o'quvchining familiyasi va ismi",
+  'ўқувчининг исм ва фамилияси',
+  'ўқувчининг фамилияси ва исми',
+]);
+const isStudentHeader = value =>
+  STUDENT_HEADERS.has(clean(value).toLowerCase().replace(/['’‘ʼʻ`]/gu, "'"));
+const CLASS_HEADER = /^(?:Класс|Sinf|Синф):\s*(1[01]|[1-9])\s*[-– ]\s*([A-L])\s*(?:\(\s*([12])\s*-\s*(?:gruh|guruh|гуруҳ|я\s+группа|группа)\s*\)\s*)?(20\d{2})\s*\/\s*(20\d{2})\s*(?:учебный год|o['’‘ʼʻ`]?quv yili|ўқув йили)$/iu;
+const SUBJECT_HEADER = /^(?:Предмет|Fan|Фан):\s*(.+)$/iu;
+const TEACHER_HEADER = /^(?:ФИО учителя|O['’‘ʼʻ`]?qituvchining\s+F\.?I\.?(?:O|Sh)\.?|Ўқитувчининг\s+Ф\.?И\.?Ш\.?):\s*(.*)$/iu;
+const FILENAME_RE = /^(1[01]|[1-9])\s*[-– ]\s*([A-L])(?:\s*(?:\(\s*([12])\s*-\s*(?:gruh|guruh)\s*\)|[-–]\s*([12])\s*-\s*(?:gruh|guruh)))?(?:[-–_\s].*\.xls|\.xls)$/iu;
 const MAX_ROWS = 160;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/u;
 const FILENAME_CONTROL = /[/\\\u0000-\u001f]/u;
@@ -119,6 +129,26 @@ export function validateDisplayName(name) {
   return '';
 }
 
+export function extractJournalDate(filename) {
+  const base = String(filename || '')
+    .replace(/\.xls$/iu, '')
+    .replace(/\s*\(\d+\)\s*$/u, '')
+    .trim();
+  const dmyEnd = base.match(/(?:^|[^0-9])(0?[1-9]|[12]\d|3[01])[._-](0?[1-9]|1[0-2])[._-](20\d{2})$/u);
+  const ymdEnd = !dmyEnd && base.match(/(?:^|[^0-9])(20\d{2})[._-](0?[1-9]|1[0-2])[._-](0?[1-9]|[12]\d|3[01])$/u);
+  const dmyAny = !dmyEnd && !ymdEnd && base.match(/(?:^|[^0-9])(0?[1-9]|[12]\d|3[01])[._-](0?[1-9]|1[0-2])[._-](20\d{2})(?:$|[^0-9])/u);
+  const ymdAny = !dmyEnd && !ymdEnd && !dmyAny && base.match(/(?:^|[^0-9])(20\d{2})[._-](0?[1-9]|1[0-2])[._-](0?[1-9]|[12]\d|3[01])(?:$|[^0-9])/u);
+  const dmy = dmyEnd || dmyAny;
+  const ymd = ymdEnd || ymdAny;
+  const year = dmy ? Number(dmy[3]) : ymd ? Number(ymd[1]) : 0;
+  const month = dmy ? Number(dmy[2]) : ymd ? Number(ymd[2]) : 0;
+  const day = dmy ? Number(dmy[1]) : ymd ? Number(ymd[3]) : 0;
+  if (!year) return null;
+  const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const check = new Date(`${iso}T12:00:00Z`);
+  return !Number.isNaN(check.getTime()) && check.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
 export function parseJournalFilename(filename) {
   const raw = String(filename || '');
   if (!raw || raw.length > MAX_FILENAME_LENGTH) {
@@ -207,17 +237,23 @@ export function parseJournalXls(bytes, filename, xlsx) {
   try {
     const book = xlsx.read(arr, {
       type: 'array',
-      sheets: [SHEET_NAME],
       sheetRows: MAX_ROWS,
       cellHTML: false,
       cellText: false,
     });
-    sheet = book.Sheets?.[SHEET_NAME];
+    const sheetNames = Object.keys(book.Sheets || {});
+    const matchedSheetName =
+      SHEET_NAMES.find(n => book.Sheets?.[n]?.['!ref']) ||
+      sheetNames.find(n => {
+        const s = book.Sheets?.[n];
+        return s?.['!ref'] && CLASS_HEADER.test(clean(s.A2?.v));
+      });
+    sheet = matchedSheetName ? book.Sheets[matchedSheetName] : null;
   } catch {
     throw new Error('This .xls file could not be read. Download a fresh subject journal export.');
   }
   if (!sheet?.['!ref']) {
-    throw new Error('The .xls file is missing the Журнал предмета worksheet.');
+    throw new Error('The .xls file is missing the subject journal worksheet (Журнал предмета / Fan jurnali).');
   }
 
   const lastRow = xlsx.utils.decode_range(sheet['!fullref'] || sheet['!ref']).e.r + 1;
@@ -243,18 +279,18 @@ export function parseJournalXls(bytes, filename, xlsx) {
     throw new Error(`Filename group (${fileMeta.group}) does not match journal header (${groupNumber ?? 'whole class'}).`);
   }
 
-  const subjectMatch = clean(sheet.A3?.v).match(/^Предмет:\s*(.+)$/iu);
+  const subjectMatch = clean(sheet.A3?.v).match(SUBJECT_HEADER);
   const rawSubject = subjectMatch ? clean(subjectMatch[1]) : '';
   if (!rawSubject) {
-    throw new Error('Missing subject in cell A3 (expected "Предмет: ...").');
+    throw new Error('Missing subject in cell A3 (expected "Предмет: ..." or "Fan: ...").');
   }
   const resolvedSubject = resolveJournalSubject(rawSubject, groupNumber);
 
-  // Optional A5: ФИО учителя: <name>
+  // Optional A5: ФИО учителя: <name> / o‘qituvchining FIO: <name>
   let teacherName = null;
   const a5 = sheet.A5;
   if (a5 && !a5.f && typeof a5.v === 'string') {
-    const tMatch = clean(a5.v).match(/^ФИО учителя:\s*(.*)$/iu);
+    const tMatch = clean(a5.v).match(TEACHER_HEADER);
     if (tMatch) {
       const candidate = clean(tMatch[1]);
       if (candidate) {
@@ -266,16 +302,16 @@ export function parseJournalXls(bytes, filename, xlsx) {
     }
   }
 
-  // B1–B20: find "Фамилия и имя ученика"
+  // B1–B20: find "Фамилия и имя ученика" or "O‘quvchining ism va familiyasi"
   let headerRow = 0;
   for (let r = 1; r <= Math.min(lastRow, 20); r++) {
-    if (clean(sheet['B' + r]?.v).toLowerCase() === STUDENT_HEADER) {
+    if (isStudentHeader(sheet['B' + r]?.v)) {
       headerRow = r;
       break;
     }
   }
   if (!headerRow) {
-    throw new Error('Missing student name header "Фамилия и имя ученика" in B1–B20.');
+    throw new Error('Missing student name header ("Фамилия и имя ученика" or "O‘quvchining ism va familiyasi") in B1–B20.');
   }
 
   const names = [];
@@ -283,7 +319,7 @@ export function parseJournalXls(bytes, filename, xlsx) {
   for (let r = headerRow + 1; r <= lastRow; r++) {
     const rawIdx = sheet['A' + r]?.v;
     const idxText = rawIdx === undefined || rawIdx === null ? '' : String(rawIdx).trim();
-    if (!/^\d+$/u.test(idxText)) continue;
+    if (!/^\d+(?:\.0+)?$/u.test(idxText)) continue;
     const num = Number(idxText);
     if (num !== expectedIndex) {
       throw new Error(`Expected student #${expectedIndex} on row ${r}, found #${num}.`);
@@ -309,6 +345,7 @@ export function parseJournalXls(bytes, filename, xlsx) {
   return {
     filename: fileMeta.filename,
     normalizedFilename: fileMeta.normalizedFilename,
+    exportDate: extractJournalDate(fileMeta.filename),
     classId,
     className,
     grade,

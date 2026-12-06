@@ -1,7 +1,8 @@
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import * as fb from '../firebase-client.js';
 import * as school from '../school-client.js';
 import {dashboardData, key, mutation, viewData} from '../data-model.js';
+import {readClassColors, setClassColor} from './class-colors.js';
 
 export const TASHKENT_TZ = 'Asia/Tashkent';
 
@@ -33,6 +34,48 @@ export function formatLongDate(iso) {
 
 export function formatDayShort(iso) {
   return new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', {weekday: 'short', timeZone: 'UTC'});
+}
+
+export function formatShortDate(value) {
+  if (!value) return '';
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(`${value}T12:00:00Z`).toLocaleDateString('en-US', {
+      month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+    });
+  }
+  const ts = Number(value);
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  return new Date(ts).toLocaleDateString('en-US', {
+    month: 'short', day: 'numeric', year: 'numeric', timeZone: TASHKENT_TZ,
+  });
+}
+
+const JOURNAL_META_KEY = 'dashfirebase:classJournalMeta';
+
+export function readClassJournalMeta() {
+  try {
+    const raw = globalThis.localStorage?.getItem(JOURNAL_META_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function recordClassJournalDate(classId, {date, action}) {
+  if (!classId || !date) return;
+  try {
+    const current = readClassJournalMeta();
+    current[classId] = {
+      date,
+      action: action === 'added' ? 'added' : 'updated',
+      recordedAt: Date.now(),
+    };
+    globalThis.localStorage?.setItem(JOURNAL_META_KEY, JSON.stringify(current));
+    globalThis.dispatchEvent?.(new Event('dashfirebase:journal-meta'));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
 }
 
 export function classMeetingsOnDate(cls, iso) {
@@ -199,6 +242,56 @@ export function useWorkspace() {
     );
     return () => stop();
   }, [user, anchorDate]);
+
+  const migratedUidRef = useRef('');
+
+  useEffect(() => {
+    if (!user || !liveData || isDemo || !online) return;
+    if (migratedUidRef.current === user.uid) return;
+    const localColors = readClassColors();
+    const localJournal = readClassJournalMeta();
+    const toSync = (liveData.classes || []).filter((c) => {
+      if (!c?.active) return false;
+      const missingColor = Boolean(localColors[c.id] && !c.color);
+      const missingDate = Boolean(localJournal[c.id]?.date && !c.journalDate);
+      return missingColor || missingDate;
+    });
+    migratedUidRef.current = user.uid;
+    if (!toSync.length) return;
+    (async () => {
+      for (const c of toSync) {
+        const meetings = Array.isArray(c.meetings) ? c.meetings : Object.values(c.meetings || {});
+        const [first, ...rest] = meetings.length
+          ? meetings
+          : [{weekday: c.weekday || 1, start: c.start || '08:00', end: c.end || '08:45', room: c.room || ''}];
+        try {
+          await fb.request('saveClass', {
+            token: user.uid,
+            class: {
+              id: c.id,
+              name: c.name,
+              subject: c.subject,
+              weekday: Number(first.weekday),
+              start: first.start,
+              end: first.end,
+              room: first.room ?? c.room ?? '',
+              meetings: rest.map((m) => ({
+                weekday: Number(m.weekday),
+                start: m.start,
+                end: m.end,
+                room: m.room ?? c.room ?? '',
+              })),
+              ...(localColors[c.id] && !c.color ? {color: localColors[c.id]} : {}),
+              ...(localJournal[c.id]?.date && !c.journalDate ? {journalDate: localJournal[c.id].date} : {}),
+            },
+          });
+          if (localColors[c.id]) setClassColor(c.id, '');
+        } catch {
+          // Ignore individual migration errors; user can re-save manually
+        }
+      }
+    })();
+  }, [user, liveData, isDemo, online]);
 
   const mutate = useCallback(
     async (action, fields = {}) => {

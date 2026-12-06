@@ -32,7 +32,7 @@ export const DEFAULT_GRADING_POLICY = Object.freeze({
 
 export const DEFAULT_BELL_SCHEDULE = Object.freeze({
   dayStart: '08:00',
-  afternoonStart: '13:30',
+  afternoonStart: '13:00',
   periodMinutes: 45,
   breakMinutes: 5,
   periodsPerShift: 6,
@@ -40,16 +40,44 @@ export const DEFAULT_BELL_SCHEDULE = Object.freeze({
 
 const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+function clockToMin(t) {
+  const [h, m] = String(t).split(':').map(Number);
+  return h * 60 + m;
+}
+
+function minToClock(m) {
+  const clamped = ((m % (24 * 60)) + 24 * 60) % (24 * 60);
+  return String(Math.floor(clamped / 60)).padStart(2, '0') + ':' + String(clamped % 60).padStart(2, '0');
+}
+
+export function computeAfternoonStart({
+  dayStart = DEFAULT_BELL_SCHEDULE.dayStart,
+  periodMinutes = DEFAULT_BELL_SCHEDULE.periodMinutes,
+  breakMinutes = DEFAULT_BELL_SCHEDULE.breakMinutes,
+  periodsPerShift = DEFAULT_BELL_SCHEDULE.periodsPerShift,
+} = {}) {
+  const start = HHMM_RE.test(String(dayStart || '')) ? String(dayStart) : DEFAULT_BELL_SCHEDULE.dayStart;
+  const pMin = Number.isInteger(Number(periodMinutes)) && Number(periodMinutes) >= 15 && Number(periodMinutes) <= 180
+    ? Number(periodMinutes) : DEFAULT_BELL_SCHEDULE.periodMinutes;
+  const bMin = Number.isInteger(Number(breakMinutes)) && Number(breakMinutes) >= 0 && Number(breakMinutes) <= 60
+    ? Number(breakMinutes) : DEFAULT_BELL_SCHEDULE.breakMinutes;
+  const count = Number.isInteger(Number(periodsPerShift)) && Number(periodsPerShift) >= 1 && Number(periodsPerShift) <= 10
+    ? Number(periodsPerShift) : DEFAULT_BELL_SCHEDULE.periodsPerShift;
+  return minToClock(clockToMin(start) + count * (pMin + bMin));
+}
+
 export function normalizeBellSchedule(input = {}) {
   const src = input && typeof input === 'object' ? input : {};
   const dayStart = HHMM_RE.test(String(src.dayStart || '')) ? String(src.dayStart) : DEFAULT_BELL_SCHEDULE.dayStart;
-  const afternoonStart = HHMM_RE.test(String(src.afternoonStart || '')) ? String(src.afternoonStart) : DEFAULT_BELL_SCHEDULE.afternoonStart;
   const periodMinutes = Number.isInteger(Number(src.periodMinutes)) && Number(src.periodMinutes) >= 15 && Number(src.periodMinutes) <= 180
     ? Number(src.periodMinutes) : DEFAULT_BELL_SCHEDULE.periodMinutes;
   const breakMinutes = Number.isInteger(Number(src.breakMinutes)) && Number(src.breakMinutes) >= 0 && Number(src.breakMinutes) <= 60
     ? Number(src.breakMinutes) : DEFAULT_BELL_SCHEDULE.breakMinutes;
   const periodsPerShift = Number.isInteger(Number(src.periodsPerShift)) && Number(src.periodsPerShift) >= 1 && Number(src.periodsPerShift) <= 10
     ? Number(src.periodsPerShift) : DEFAULT_BELL_SCHEDULE.periodsPerShift;
+  const afternoonStart = HHMM_RE.test(String(src.afternoonStart || ''))
+    ? String(src.afternoonStart)
+    : computeAfternoonStart({ dayStart, periodMinutes, breakMinutes, periodsPerShift });
   return { dayStart, afternoonStart, periodMinutes, breakMinutes, periodsPerShift };
 }
 

@@ -144,44 +144,142 @@ export function parseTimetableLabel(rawLabel) {
 
 /**
  * Matches extracted timetable drafts against existing active classes:
- * - If only one subgroup (e.g. 9D-1) appears for base class 9 D and an active "9 D" exists,
- *   defaults to updating that existing class's schedule while keeping students & records intact.
- * - If BOTH 9D-1 and 9D-2 appear in the same timetable, keeps them separate (9 D · Group 1 / Group 2)
- *   so their meetings never collide on the same weekday.
- * - For brand-new standard classes (e.g. 9B-1), defaults to canonical ID "9_B" and name "9 B"
- *   with subgroup: 1 so later .xls journal imports automatically match the same class.
+ * - Merges duplicate extracted rows that refer to the same class/subgroup so they never collide.
+ * - Matches against existing active classes by canonical ID, name, or parsed grade+letter+subgroup
+ *   (e.g., existing "9B-1", "9_B", or "9_B_g1" all match incoming "9B-1" / "9 B" Group 1).
+ * - If BOTH Group 1 and Group 2 appear for the same base class, keeps them separate
+ *   (9 D · Group 1 / Group 2) while still matching any existing subgroup classes cleanly.
  */
 export function matchTimetableDraftsToClasses(drafts = [], existingClasses = []) {
   const active = (existingClasses || []).filter(c => c && c.active !== false);
   const compact = s => String(s || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  const activeById = new Map(active.map(c => [c.id, c]));
 
-  const parsedList = drafts.map(d => {
+  const parseExisting = (c) => {
+    const type = c.activityType || 'regular';
+    const rawLabel = c.name || c.id || '';
+    if (type !== 'regular') {
+      return {
+        cls: c,
+        activityType: type,
+        isStandardClass: false,
+        baseClassId: '',
+        subgroup: null,
+        idKey: compact(c.id),
+        nameKey: compact(c.name),
+      };
+    }
+    const pName = parseTimetableLabel(c.name || '');
+    const pId = parseTimetableLabel(c.id || '');
+    const p = pName.isStandardClass ? pName : pId;
+    const explicitSub = c.subgroup === 1 || c.subgroup === 2 ? c.subgroup : null;
+    const idSubMatch = /_g([12])$/i.exec(String(c.id || ''));
+    const sub = explicitSub ?? p.subgroup ?? (idSubMatch ? Number(idSubMatch[1]) : null);
+    return {
+      cls: c,
+      activityType: 'regular',
+      isStandardClass: p.isStandardClass,
+      baseClassId: p.baseClassId,
+      subgroup: sub,
+      idKey: compact(c.id),
+      nameKey: compact(c.name),
+    };
+  };
+
+  const existingMeta = active.map(parseExisting);
+
+  const initialParsed = (drafts || []).map(d => {
     const label = d.name || d.requestedId || '';
-    const parsed = d.activityType && d.activityType !== 'regular'
+    const actType = d.activityType || 'regular';
+    const parsed = actType !== 'regular'
       ? { raw: label, isStandardClass: false, baseClassId: '', baseClassName: label, subgroup: null }
       : parseTimetableLabel(label);
-    return { draft: d, parsed };
+    const sub = d.subgroup === 1 || d.subgroup === 2 ? d.subgroup : parsed.subgroup;
+    return { draft: d, activityType: actType, parsed: { ...parsed, subgroup: sub } };
   });
 
-  // Count distinct subgroups per base class in this timetable batch
-  const subgroupsByBase = new Map();
-  for (const { parsed } of parsedList) {
-    if (!parsed.isStandardClass) continue;
-    if (!subgroupsByBase.has(parsed.baseClassId)) subgroupsByBase.set(parsed.baseClassId, new Set());
-    subgroupsByBase.get(parsed.baseClassId).add(parsed.subgroup ?? 0);
+  // Merge duplicate extracted rows that target the same class + subgroup (or same non-regular activity)
+  const merged = [];
+  const mergedByKey = new Map();
+  for (const item of initialParsed) {
+    const mergeKey = item.parsed.isStandardClass
+      ? `std|${item.parsed.baseClassId}|${item.parsed.subgroup ?? ''}`
+      : `act|${item.activityType}|${compact(item.draft.name || item.draft.requestedId)}`;
+    const prev = mergedByKey.get(mergeKey);
+    if (prev) {
+      const seenSlots = new Set((prev.draft.meetings || []).map(m => `${m.weekday}|${m.start}|${m.end}`));
+      const combined = [...(prev.draft.meetings || [])];
+      for (const m of item.draft.meetings || []) {
+        const sk = `${m.weekday}|${m.start}|${m.end}`;
+        if (!seenSlots.has(sk)) {
+          seenSlots.add(sk);
+          combined.push(m);
+        }
+      }
+      prev.draft = {
+        ...prev.draft,
+        subject: prev.draft.subject || item.draft.subject,
+        meetings: combined.sort((a, b) => a.weekday - b.weekday || String(a.start).localeCompare(String(b.start))),
+      };
+    } else {
+      const copy = { ...item, draft: { ...item.draft, meetings: [...(item.draft.meetings || [])] } };
+      mergedByKey.set(mergeKey, copy);
+      merged.push(copy);
+    }
   }
 
-  return parsedList.map(({ draft, parsed }) => {
-    const hasBothSubgroups = parsed.isStandardClass && (subgroupsByBase.get(parsed.baseClassId)?.size || 0) > 1;
+  // Only treat as split-subgroup batch when BOTH Group 1 and Group 2 appear for the same base class
+  const subgroupsByBase = new Map();
+  for (const { parsed } of merged) {
+    if (!parsed.isStandardClass || !parsed.subgroup) continue;
+    if (!subgroupsByBase.has(parsed.baseClassId)) subgroupsByBase.set(parsed.baseClassId, new Set());
+    subgroupsByBase.get(parsed.baseClassId).add(parsed.subgroup);
+  }
+
+  const claimedExisting = new Set();
+  const pickUnclaimed = (predicate) => {
+    const found = existingMeta.find(e => !claimedExisting.has(e.cls.id) && predicate(e));
+    if (found) claimedExisting.add(found.cls.id);
+    return found?.cls || null;
+  };
+
+  return merged.map(({ draft, activityType, parsed }) => {
+    const subs = subgroupsByBase.get(parsed.baseClassId);
+    const hasBothSubgroups = parsed.isStandardClass && Boolean(subs && subs.has(1) && subs.has(2));
 
     let matchedExisting = null;
-    if (!hasBothSubgroups) {
-      if (parsed.isStandardClass) {
-        const target = compact(parsed.baseClassId);
-        matchedExisting = active.find(c => compact(c.id) === target || compact(c.name) === target) || null;
-      } else {
-        const target = compact(draft.name || draft.requestedId);
-        if (target) matchedExisting = active.find(c => compact(c.id) === target || compact(c.name) === target) || null;
+    if (parsed.isStandardClass) {
+      const targetBase = compact(parsed.baseClassId);
+      const preferredId = hasBothSubgroups && parsed.subgroup
+        ? `${parsed.baseClassId}_g${parsed.subgroup}`
+        : parsed.baseClassId;
+
+      // 1. Exact ID match
+      matchedExisting = pickUnclaimed(e => e.cls.id === preferredId || e.cls.id === draft.requestedId);
+      // 2. Same base class + exact same subgroup (works even when both Group 1 & Group 2 are present)
+      if (!matchedExisting && parsed.subgroup) {
+        matchedExisting = pickUnclaimed(e => e.isStandardClass && e.baseClassId === parsed.baseClassId && e.subgroup === parsed.subgroup);
+      }
+      // 3. Single-subgroup or whole-class match against any unclaimed existing class with the same base class
+      if (!matchedExisting && !hasBothSubgroups) {
+        matchedExisting = pickUnclaimed(
+          e =>
+            (e.isStandardClass && e.baseClassId === parsed.baseClassId) ||
+            e.idKey === targetBase ||
+            e.nameKey === targetBase
+        );
+      }
+    } else {
+      const target = compact(draft.name || draft.requestedId);
+      if (target) {
+        matchedExisting = pickUnclaimed(e => e.idKey === target || e.nameKey === target);
+      }
+      if (!matchedExisting && activityType !== 'regular') {
+        const sameType = existingMeta.filter(e => !claimedExisting.has(e.cls.id) && e.activityType === activityType);
+        if (sameType.length === 1) {
+          claimedExisting.add(sameType[0].cls.id);
+          matchedExisting = sameType[0].cls;
+        }
       }
     }
 
@@ -210,12 +308,29 @@ export function matchTimetableDraftsToClasses(drafts = [], existingClasses = [])
     }
 
     if (parsed.isStandardClass) {
+      // Safety net: if canonical ID already exists and is unclaimed, switch to update instead of colliding
+      const exactCollision = activeById.get(parsed.baseClassId);
+      if (exactCollision && !claimedExisting.has(exactCollision.id)) {
+        claimedExisting.add(exactCollision.id);
+        return {
+          ...draft,
+          targetMode: 'update',
+          targetClassId: exactCollision.id,
+          requestedId: exactCollision.id,
+          name: exactCollision.name,
+          subgroup: parsed.subgroup,
+          matchedExistingName: exactCollision.name,
+        };
+      }
+      const fallbackId = exactCollision && parsed.subgroup
+        ? `${parsed.baseClassId}_g${parsed.subgroup}`
+        : parsed.baseClassId;
       return {
         ...draft,
         targetMode: 'create',
         targetClassId: '',
-        requestedId: parsed.baseClassId,
-        name: parsed.baseClassName,
+        requestedId: fallbackId,
+        name: exactCollision && parsed.subgroup ? `${parsed.baseClassName} · Group ${parsed.subgroup}` : parsed.baseClassName,
         subgroup: parsed.subgroup,
         matchedExistingName: '',
       };

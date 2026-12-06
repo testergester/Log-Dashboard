@@ -80,7 +80,7 @@ Fonts are self-hosted in `src/design-system/assets/fonts/` (`Open Sans` 400/600/
   - Left sidebar: `270px` (`--edu-sidebar-width`), right corners `30px`, nav items `61px` tall with a `6px` left accent bar on the active item.
   - Main canvas: fluid `minmax(0, 1fr)`, `43px 22px 32px` padding.
   - Right rail: `382px` (`--edu-rail-width`), left corners `30px`.
-  - Breakpoints: `<= 1200px` drops the right rail below main; `<= 820px` stacks all three regions.
+  - Breakpoints: `<= 1200px` drops the right rail below main; `<= 820px` stacks all three regions; `<= 480px` collapses `SearchField` into a `50px` circular icon trigger that expands full-width across `TopBar` on click (`Escape`, close button, or outside click dismisses).
 - **Control heights:** `--edu-control-sm` (`32px`), `--edu-control-md` (`42px`), `--edu-control-lg` (`50px` — search bar & profile chip).
 
 ---

@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {parseStudentPaste, planStudentImport} from '../student-import-model.js';
 import {
   Alert,
@@ -16,7 +16,7 @@ import {
   Textarea,
   useToast,
 } from '../design-system/index.js';
-import {accentFor, todayIso} from './useWorkspace.js';
+import {accentFor, formatShortDate, readClassJournalMeta, todayIso} from './useWorkspace.js';
 import {XlsJournalImport} from './XlsJournalImport.jsx';
 
 const WEEKDAY_LABELS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -39,6 +39,16 @@ export function GroupsView({data, searchQuery, onMutate, onOpenSession, onOpenAd
     () => (data.classes || []).filter((c) => c.active).sort((a, b) => a.name.localeCompare(b.name)),
     [data.classes],
   );
+  const [journalMeta, setJournalMeta] = useState(() => readClassJournalMeta());
+  useEffect(() => {
+    const sync = () => setJournalMeta(readClassJournalMeta());
+    window.addEventListener('dashfirebase:journal-meta', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('dashfirebase:journal-meta', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
   const classById = useMemo(() => new Map((data.classes || []).map((c) => [c.id, c])), [data.classes]);
 
   const [selectedGroup, setSelectedGroup] = useState('all');
@@ -147,8 +157,15 @@ export function GroupsView({data, searchQuery, onMutate, onOpenSession, onOpenAd
 
   const archiveClass = async (c) => {
     try {
+      const studentCount = (data.students || []).filter((s) => s.officialGroupId === c.id).length;
       await onMutate('archiveClass', {classId: c.id});
-      toast({title: 'Class archived', message: `${c.name} can be restored in Settings.`, tone: 'info'});
+      toast({
+        title: 'Class archived',
+        message: studentCount
+          ? `${c.name} and ${studentCount} ${studentCount === 1 ? 'student' : 'students'} moved to Archives in Settings.`
+          : `${c.name} can be restored in Settings.`,
+        tone: 'info',
+      });
     } catch (e) {
       toast({title: 'Archive failed', message: e?.message, tone: 'danger'});
     }
@@ -207,6 +224,8 @@ export function GroupsView({data, searchQuery, onMutate, onOpenSession, onOpenAd
             const g1 = classStudents.filter((s) => studentSubgroupEntries(s).some((e) => e.group === 1)).length;
             const g2 = classStudents.filter((s) => studentSubgroupEntries(s).some((e) => e.group === 2)).length;
             const meetings = Array.isArray(c.meetings) ? c.meetings : Object.values(c.meetings || {});
+            const jm = journalMeta[c.id];
+            const stampDate = (c.journalDate || jm?.date) ? formatShortDate(c.journalDate || jm.date) : '';
             return (
               <div key={c.id} className="nu-class-card">
                 <div className="nu-class-card__head">
@@ -228,6 +247,11 @@ export function GroupsView({data, searchQuery, onMutate, onOpenSession, onOpenAd
                     ))
                   )}
                 </div>
+                {stampDate && (
+                  <div className="nu-class-card__stamp">
+                    journal dated: {stampDate}
+                  </div>
+                )}
                 <div className="nu-row nu-row--between" style={{marginTop: 'auto', paddingTop: 6}}>
                   <Button size="sm" variant="secondary" onClick={() => onOpenSession(c.id, todayIso())}>Open today</Button>
                   <div className="nu-row" style={{gap: 6}}>

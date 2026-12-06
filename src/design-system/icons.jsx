@@ -75,6 +75,7 @@ const paths = {
   attendance: <><rect x="4" y="3.5" width="16" height="17" rx="3" /><path d="m8.5 12 2.3 2.3 4.7-4.6" /></>,
   arrowLeft: <path d="M19 12H5M11 6l-6 6 6 6" />,
   arrowRight: <path d="M5 12h14M13 6l6 6-6 6" />,
+  chevronUp: <path d="m18 15-6-6-6 6" />,
   chevronDown: <path d="m6 9 6 6 6-6" />,
   chevronRight: <path d="m9 6 6 6-6 6" />,
   chevronLeft: <path d="m15 6-6 6 6 6" />,

@@ -37,6 +37,17 @@ export function findFreeMeetingSlot(timetable={}) {
   }
   fail('No free weekly timetable slot is available. Edit or archive an existing class first.');
 }
+const CLASS_COLOR_RE = /^(?:blue|pink|green|orange|red|violet|gold|#[0-9a-f]{6})$/i;
+function normalizeClassColorField(raw) {
+  if (raw === null || raw === '') return null;
+  const s = String(raw || '').trim().toLowerCase();
+  if (!CLASS_COLOR_RE.test(s)) fail('Invalid class color.');
+  return s;
+}
+function normalizeJournalDateField(raw) {
+  if (raw === null || raw === '') return null;
+  return dateValue(String(raw || '').trim());
+}
 function normalizeSubjectGroups(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const out = {};
@@ -140,7 +151,9 @@ export function mutation(db,action,f,ctx) {
     const first=meetings[Number(i.weekday)];
     const activityType=['regular','eca','master_class','fakultativ'].includes(i.activityType)?i.activityType:(old?.activityType||'regular');
     const subgroup=i.subgroup===1||i.subgroup===2?i.subgroup:(i.subgroup===null?null:(old?.subgroup||null));
-    result=put('timetable',key(id),{id,name:text(i.name,'class name'),subject:text(i.subject,'subject'),...first,meetings,active:true,...(activityType!=='regular'?{activityType}:{}),...(subgroup?{subgroup}:{}),...stamp(old)});
+    const color=i.color!==undefined?normalizeClassColorField(i.color):(old?.color||null);
+    const journalDate=i.journalDate!==undefined?normalizeJournalDateField(i.journalDate):(old?.journalDate||null);
+    result=put('timetable',key(id),{id,name:text(i.name,'class name'),subject:text(i.subject,'subject'),...first,meetings,active:true,...(activityType!=='regular'?{activityType}:{}),...(subgroup?{subgroup}:{}),...(color?{color}:{}),...(journalDate?{journalDate}:{}),...stamp(old)});
   } else if(action==='clearTimetable') {
     const activeScheduled=values(db.timetable).filter(c=>c&&c.active&&c.scheduled!==false);
     if(!activeScheduled.length) fail('There are no scheduled classes to clear.');
@@ -152,6 +165,15 @@ export function mutation(db,action,f,ctx) {
     const old=getClass(f.classId);
     if(action==='restoreClass'&&old.scheduled!==false)for(const c of values(db.timetable).filter(c=>c.id!==old.id&&c.active&&c.scheduled!==false))for(const m of values(old.meetings))for(const other of values(c.meetings))if(m.weekday===other.weekday&&m.start<other.end&&m.end>other.start)fail('A meeting overlaps with '+c.name+'. Edit the active class before restoring.');
     result=put('timetable',key(old.id),{...old,active:action==='restoreClass',...stamp(old)});
+    if(action==='archiveClass'){
+      for(const s of values(db.students).filter(s=>s&&s.officialGroupId===old.id)){
+        const sk=key(s.id);
+        if(db.archivedStudents?.[sk]) continue;
+        put('archivedStudents',sk,{...s,groups:[{groupId:s.officialGroupId,roles:['official']}],ids:[s.id],removedOn:today,...stamp(s)});
+        put('students',sk,null);
+        values(db.classStudents).filter(e=>e.studentId===s.id&&e.active).forEach(e=>put('classStudents',e.id,{...e,active:false,leftOn:today,...stamp(e)}));
+      }
+    }
     result={...result,archived:!result.active};
   } else if(action==='deleteClass') {
     const old=getClass(f.classId);
@@ -172,10 +194,31 @@ export function mutation(db,action,f,ctx) {
       put('gradingSettings','current',{...rest,...(Object.keys(nextOverrides).length?{classOverrides:nextOverrides}:{}),...stamp(cur)});
     }
     result='reload';
+  } else if(action==='bulkDeleteClasses') {
+    const ids=Array.isArray(f.classIds)?[...new Set(f.classIds)]:[];
+    if(!ids.length) fail('Select at least one archived class.');
+    const staged=structuredClone(db);
+    let deleted=0;
+    for(const cid of ids){
+      const old=staged.timetable?.[key(cid)];
+      if(!old) continue;
+      if(old.active) fail('Archive the group before permanently deleting it.');
+      const out=mutation(staged,'deleteClass',{classId:cid},ctx);
+      Object.assign(changes,out.changes);
+      for(const [path,value] of Object.entries(out.changes)){
+        const [section,id]=path.split('/');
+        staged[section]??={};
+        if(value===null) delete staged[section][id];
+        else staged[section][id]=value;
+      }
+      deleted++;
+    }
+    if(!deleted) fail('No archived classes found to delete.');
+    result='reload';
   } else if(action==='bulkArchiveClasses'||action==='bulkRestoreClasses') {
     const ids=Array.isArray(f.classIds)?[...new Set(f.classIds)]:[];
     if(!ids.length) fail('Select at least one group.');
-    const staged={...db,timetable:{...db.timetable}};
+    const staged={...db,timetable:{...db.timetable},students:{...db.students},archivedStudents:{...db.archivedStudents},classStudents:{...db.classStudents}};
     const sub=action==='bulkArchiveClasses'?'archiveClass':'restoreClass';
     for(const cid of ids){
       const old=staged.timetable?.[key(cid)];
@@ -183,7 +226,12 @@ export function mutation(db,action,f,ctx) {
       if((sub==='archiveClass'&&!old.active)||(sub==='restoreClass'&&old.active)) continue;
       const out=mutation(staged,sub,{classId:cid},ctx);
       Object.assign(changes,out.changes);
-      staged.timetable[key(cid)]=out.changes['timetable/'+key(cid)];
+      for(const [path,value] of Object.entries(out.changes)){
+        const [section,id]=path.split('/');
+        staged[section]??={};
+        if(value===null) delete staged[section][id];
+        else staged[section][id]=value;
+      }
     }
     result='reload';
   } else if(action==='bulkSetClassRoom') {
@@ -233,6 +281,7 @@ export function mutation(db,action,f,ctx) {
     if(!rawStudents.length||rawStudents.length>100)fail('Import 1–100 students per journal file.');
     const staged={...db,timetable:{...db.timetable},students:{...db.students},classStudents:{...db.classStudents}};
     const requestedClassId=text(f.classId,'class ID',80);
+    const exportDate=f.exportDate?normalizeJournalDateField(f.exportDate):null;
     let targetClass=staged.timetable?.[key(requestedClassId)];
     let createdClass=false;
     if(!targetClass){
@@ -240,13 +289,18 @@ export function mutation(db,action,f,ctx) {
       const slot=findFreeMeetingSlot(staged.timetable);
       const clsName=text(f.className||requestedClassId,'class name',120);
       const clsSubject=text(f.subject||'English','subject',120);
-      const clsOut=mutation(staged,'saveClass',{class:{requestedId:requestedClassId,name:clsName,subject:clsSubject,...slot}},ctx);
+      const clsOut=mutation(staged,'saveClass',{class:{requestedId:requestedClassId,name:clsName,subject:clsSubject,...(exportDate?{journalDate:exportDate}:{}),...slot}},ctx);
       Object.assign(changes,clsOut.changes);
       targetClass=clsOut.result;
       staged.timetable[key(targetClass.id)]=targetClass;
       createdClass=true;
     } else if(!targetClass.active){
       fail('Destination class is archived. Restore it from Settings first.');
+    } else if(exportDate && targetClass.journalDate!==exportDate){
+      const updated={...targetClass,journalDate:exportDate,...stamp(targetClass)};
+      put('timetable',key(targetClass.id),updated);
+      targetClass=updated;
+      staged.timetable[key(targetClass.id)]=updated;
     }
     const existingKeys=new Set();
     for(const s of [...values(db.students),...values(db.archivedStudents)]){
@@ -348,6 +402,28 @@ export function mutation(db,action,f,ctx) {
     put('students',sk,{...profile,...stamp(s)});put('archivedStudents',sk,null);
     const eid=uuid();put('classStudents',eid,{id:eid,classId:c.id,classKey:key(c.id),studentId:s.id,studentKey:sk,joinedOn:today,leftOn:'',active:true,...stamp(null)});
     result='reload';
+  } else if(action==='deleteStudent') {
+    const sk=key(f.studentId),s=must(db.archivedStudents?.[sk],'Archived student no longer exists.');
+    put('archivedStudents',sk,null);
+    for(const [recKey,rec] of Object.entries(db.classStudents||{})){
+      if(rec&&(rec.studentId===s.id||rec.studentKey===sk)) put('classStudents',recKey,null);
+    }
+    result='reload';
+  } else if(action==='bulkDeleteStudents') {
+    const ids=Array.isArray(f.studentIds)?[...new Set(f.studentIds)]:[];
+    if(!ids.length) fail('Select at least one archived student.');
+    let deleted=0;
+    for(const sid of ids){
+      const sk=key(sid),s=db.archivedStudents?.[sk];
+      if(!s) continue;
+      put('archivedStudents',sk,null);
+      for(const [recKey,rec] of Object.entries(db.classStudents||{})){
+        if(rec&&(rec.studentId===s.id||rec.studentKey===sk)) put('classStudents',recKey,null);
+      }
+      deleted++;
+    }
+    if(!deleted) fail('No archived students found to delete.');
+    result='reload';
   } else if(action==='archiveLog') {
     const id=meetingKey(f.classId,dateValue(f.date)),old=must(db.lessonLogs?.[id],'Lesson no longer exists.');
     if(db.archivedLessonLogs?.[id]) fail('A record for this date is already archived.');
@@ -357,6 +433,26 @@ export function mutation(db,action,f,ctx) {
     if(db.lessonLogs?.[id]) fail('A lesson already exists on this date.');
     const {archiveReason,archivedAt,...log}=old;
     put('lessonLogs',id,{...log,...stamp(old)});put('archivedLessonLogs',id,null);result='reload';
+  } else if(action==='deleteLog') {
+    const id=meetingKey(f.classId,dateValue(f.date));
+    must(db.archivedLessonLogs?.[id],'Archived lesson no longer exists.');
+    put('archivedLessonLogs',id,null);
+    result='reload';
+  } else if(action==='bulkDeleteLogs') {
+    const list=Array.isArray(f.logs)?f.logs:[];
+    if(!list.length) fail('Select at least one archived lesson.');
+    const seen=new Set();
+    let deleted=0;
+    for(const item of list){
+      const id=meetingKey(item.classId,dateValue(item.date));
+      if(seen.has(id)) continue;
+      seen.add(id);
+      if(!db.archivedLessonLogs?.[id]) continue;
+      put('archivedLessonLogs',id,null);
+      deleted++;
+    }
+    if(!deleted) fail('No archived lessons found to delete.');
+    result='reload';
   } else if(action==='saveGradingSettings') {
     const i = f.settings || {}, old = db.gradingSettings?.current || null;
     const p = normalizePolicy(i);

@@ -1,9 +1,9 @@
-import React, {useState} from 'react';
+import React, {useMemo, useState} from 'react';
 import {
   Badge,
   Button,
   Card,
-  Divider,
+  Checkbox,
   EmptyState,
   Field,
   Input,
@@ -12,7 +12,15 @@ import {
   useToast,
 } from '../design-system/index.js';
 
-export function SettingsView({data, onMutate, isDemo, onSignOut}) {
+const ARCHIVE_TAB_LABELS = {
+  classes: {singular: 'class', plural: 'classes'},
+  students: {singular: 'student', plural: 'students'},
+  lessons: {singular: 'lesson', plural: 'lessons'},
+};
+
+const logKey = (l) => `${l.classId}::${l.date}`;
+
+export function SettingsView({data, user, onMutate, isDemo, onSignOut}) {
   const toast = useToast();
   const s = data.gradingSettings || {};
   const [teacherName, setTeacherName] = useState(s.teacherName || '');
@@ -21,10 +29,64 @@ export function SettingsView({data, onMutate, isDemo, onSignOut}) {
   const [currentTerm, setCurrentTerm] = useState(String(s.currentTerm || 1));
   const [saving, setSaving] = useState(false);
   const [archiveTab, setArchiveTab] = useState('classes');
+  const [selectedByTab, setSelectedByTab] = useState({classes: [], students: [], lessons: []});
+  const [deletingSelected, setDeletingSelected] = useState(false);
 
-  const archivedClasses = (data.classes || []).filter((c) => !c.active);
-  const archivedStudents = data.archivedStudents || [];
-  const archivedLogs = data.archivedLogs || [];
+  const archivedClasses = useMemo(
+    () => (data.classes || []).filter((c) => !c.active).sort((a, b) => a.name.localeCompare(b.name)),
+    [data.classes],
+  );
+  const archivedStudents = useMemo(
+    () => [...(data.archivedStudents || [])].sort((a, b) => a.name.localeCompare(b.name)),
+    [data.archivedStudents],
+  );
+  const archivedLogs = useMemo(
+    () => [...(data.archivedLogs || [])].sort((a, b) => b.date.localeCompare(a.date)),
+    [data.archivedLogs],
+  );
+  const classNameById = useMemo(
+    () => new Map((data.classes || []).map((c) => [c.id, c.name])),
+    [data.classes],
+  );
+
+  const currentItemKeys = useMemo(() => {
+    if (archiveTab === 'classes') return archivedClasses.map((c) => c.id);
+    if (archiveTab === 'students') return archivedStudents.map((st) => st.id);
+    return archivedLogs.map(logKey);
+  }, [archiveTab, archivedClasses, archivedStudents, archivedLogs]);
+
+  const currentKeySet = useMemo(() => new Set(currentItemKeys), [currentItemKeys]);
+  const selectedKeys = useMemo(
+    () => (selectedByTab[archiveTab] || []).filter((id) => currentKeySet.has(id)),
+    [selectedByTab, archiveTab, currentKeySet],
+  );
+  const selectedSet = useMemo(() => new Set(selectedKeys), [selectedKeys]);
+  const totalCount = currentItemKeys.length;
+  const selectedCount = selectedKeys.length;
+  const allSelected = totalCount > 0 && selectedCount === totalCount;
+  const someSelected = selectedCount > 0 && selectedCount < totalCount;
+  const tabNoun = ARCHIVE_TAB_LABELS[archiveTab];
+
+  const toggleItem = (itemKey) => {
+    setSelectedByTab((prev) => {
+      const current = (prev[archiveTab] || []).filter((id) => currentKeySet.has(id));
+      const next = current.includes(itemKey)
+        ? current.filter((id) => id !== itemKey)
+        : [...current, itemKey];
+      return {...prev, [archiveTab]: next};
+    });
+  };
+
+  const toggleSelectAll = () => {
+    setSelectedByTab((prev) => ({
+      ...prev,
+      [archiveTab]: allSelected ? [] : [...currentItemKeys],
+    }));
+  };
+
+  const clearTabSelection = (tab) => {
+    setSelectedByTab((prev) => ({...prev, [tab]: []}));
+  };
 
   const saveProfile = async () => {
     setSaving(true);
@@ -46,6 +108,32 @@ export function SettingsView({data, onMutate, isDemo, onSignOut}) {
       toast({title: 'Done', message: okMsg, tone: 'success'});
     } catch (e) {
       toast({title: 'Action failed', message: e?.message, tone: 'danger'});
+    }
+  };
+
+  const deleteSelected = async () => {
+    if (!selectedCount) return;
+    setDeletingSelected(true);
+    const tab = archiveTab;
+    const count = selectedCount;
+    const noun = count === 1 ? ARCHIVE_TAB_LABELS[tab].singular : ARCHIVE_TAB_LABELS[tab].plural;
+    try {
+      if (tab === 'classes') {
+        await onMutate('bulkDeleteClasses', {classIds: selectedKeys});
+      } else if (tab === 'students') {
+        await onMutate('bulkDeleteStudents', {studentIds: selectedKeys});
+      } else {
+        const logs = archivedLogs
+          .filter((l) => selectedSet.has(logKey(l)))
+          .map((l) => ({classId: l.classId, date: l.date}));
+        await onMutate('bulkDeleteLogs', {logs});
+      }
+      clearTabSelection(tab);
+      toast({title: 'Deleted permanently', message: `Permanently deleted ${count} ${noun}.`, tone: 'success'});
+    } catch (e) {
+      toast({title: 'Delete failed', message: e?.message || 'Could not delete selected records.', tone: 'danger'});
+    } finally {
+      setDeletingSelected(false);
     }
   };
 
@@ -88,53 +176,137 @@ export function SettingsView({data, onMutate, isDemo, onSignOut}) {
           ]}
         />
         <div style={{marginTop: 16}}>
+          {totalCount > 0 && (
+            <div className="nu-archive-toolbar">
+              <Checkbox
+                checked={allSelected}
+                indeterminate={someSelected}
+                onChange={toggleSelectAll}
+                aria-label={`Select all archived ${tabNoun.plural}`}
+                label={
+                  <span className="nu-archive-toolbar__label">
+                    {selectedCount > 0
+                      ? `${selectedCount} of ${totalCount} ${tabNoun.plural} selected`
+                      : `Select all ${tabNoun.plural} (${totalCount})`}
+                  </span>
+                }
+              />
+              {selectedCount > 0 && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon="trash"
+                  loading={deletingSelected}
+                  onClick={deleteSelected}
+                >
+                  Delete permanently ({selectedCount})
+                </Button>
+              )}
+            </div>
+          )}
+
           {archiveTab === 'classes' && (
-            archivedClasses.length ? archivedClasses.map((c) => (
-              <div key={c.id} className="nu-history-item">
-                <div className="nu-history-item__head">
-                  <div><strong>{c.name}</strong> <span className="edu-small">· {c.subject}</span></div>
-                  <div className="nu-row" style={{gap: 8}}>
-                    <Button size="sm" variant="secondary" onClick={() => runAction('restoreClass', {classId: c.id}, `Restored ${c.name}.`)}>Restore</Button>
-                    <Button size="sm" variant="danger-soft" onClick={() => runAction('deleteClass', {classId: c.id}, `Deleted ${c.name}.`)}>Delete</Button>
+            archivedClasses.length ? archivedClasses.map((c) => {
+              const checked = selectedSet.has(c.id);
+              return (
+                <div key={c.id} className={`nu-archive-row${checked ? ' is-selected' : ''}`}>
+                  <div className="nu-archive-row__head">
+                    <div className="nu-archive-row__main">
+                      <Checkbox
+                        checked={checked}
+                        onChange={() => toggleItem(c.id)}
+                        aria-label={`Select archived class ${c.name}`}
+                      />
+                      <div className="nu-archive-row__meta">
+                        <strong>{c.name}</strong>
+                        <span className="edu-small">· {c.subject}</span>
+                      </div>
+                    </div>
+                    <div className="nu-row" style={{gap: 8}}>
+                      <Button size="sm" variant="secondary" onClick={() => runAction('restoreClass', {classId: c.id}, `Restored ${c.name}.`)}>Restore</Button>
+                      <Button size="sm" variant="danger-soft" onClick={() => runAction('deleteClass', {classId: c.id}, `Deleted ${c.name}.`)}>Delete</Button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            )) : <EmptyState icon="archive" title="No archived classes">Archived classes will appear here for recovery.</EmptyState>
+              );
+            }) : <EmptyState icon="archive" title="No archived classes">Archived classes will appear here for recovery.</EmptyState>
           )}
 
           {archiveTab === 'students' && (
-            archivedStudents.length ? archivedStudents.map((st) => (
-              <div key={st.id} className="nu-history-item">
-                <div className="nu-history-item__head">
-                  <div><strong>{st.name}</strong> <Badge>{st.officialGroupId}</Badge></div>
-                  <Button size="sm" variant="secondary" onClick={() => runAction('restoreStudent', {studentId: st.id}, `Restored ${st.name}.`)}>Restore</Button>
+            archivedStudents.length ? archivedStudents.map((st) => {
+              const checked = selectedSet.has(st.id);
+              return (
+                <div key={st.id} className={`nu-archive-row${checked ? ' is-selected' : ''}`}>
+                  <div className="nu-archive-row__head">
+                    <div className="nu-archive-row__main">
+                      <Checkbox
+                        checked={checked}
+                        onChange={() => toggleItem(st.id)}
+                        aria-label={`Select archived student ${st.name}`}
+                      />
+                      <div className="nu-archive-row__meta">
+                        <strong>{st.name}</strong>
+                        <Badge>{classNameById.get(st.officialGroupId) || st.officialGroupId}</Badge>
+                      </div>
+                    </div>
+                    <div className="nu-row" style={{gap: 8}}>
+                      <Button size="sm" variant="secondary" onClick={() => runAction('restoreStudent', {studentId: st.id}, `Restored ${st.name}.`)}>Restore</Button>
+                      <Button size="sm" variant="danger-soft" onClick={() => runAction('deleteStudent', {studentId: st.id}, `Deleted ${st.name}.`)}>Delete</Button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            )) : <EmptyState icon="archive" title="No archived students">Archived student profiles can be restored with their original IDs.</EmptyState>
+              );
+            }) : <EmptyState icon="archive" title="No archived students">Archived student profiles can be restored with their original IDs.</EmptyState>
           )}
 
           {archiveTab === 'lessons' && (
-            archivedLogs.length ? archivedLogs.map((l) => (
-              <div key={`${l.classId}_${l.date}`} className="nu-history-item">
-                <div className="nu-history-item__head">
-                  <div><strong>{l.className}</strong> <span className="edu-small">· {l.date}</span></div>
-                  <Button size="sm" variant="secondary" onClick={() => runAction('restoreLog', {classId: l.classId, date: l.date}, 'Lesson restored.')}>Restore</Button>
+            archivedLogs.length ? archivedLogs.map((l) => {
+              const id = logKey(l);
+              const checked = selectedSet.has(id);
+              return (
+                <div key={id} className={`nu-archive-row${checked ? ' is-selected' : ''}`}>
+                  <div className="nu-archive-row__head">
+                    <div className="nu-archive-row__main">
+                      <Checkbox
+                        checked={checked}
+                        onChange={() => toggleItem(id)}
+                        aria-label={`Select archived lesson ${l.className} on ${l.date}`}
+                      />
+                      <div className="nu-archive-row__meta">
+                        <strong>{l.className}</strong>
+                        <span className="edu-small">· {l.date}</span>
+                      </div>
+                    </div>
+                    <div className="nu-row" style={{gap: 8}}>
+                      <Button size="sm" variant="secondary" onClick={() => runAction('restoreLog', {classId: l.classId, date: l.date}, 'Lesson restored.')}>Restore</Button>
+                      <Button size="sm" variant="danger-soft" onClick={() => runAction('deleteLog', {classId: l.classId, date: l.date}, 'Lesson deleted permanently.')}>Delete</Button>
+                    </div>
+                  </div>
+                  {l.archiveReason && <p className="nu-archive-row__body">Reason: {l.archiveReason}</p>}
                 </div>
-                {l.archiveReason && <p className="nu-history-item__body">Reason: {l.archiveReason}</p>}
-              </div>
-            )) : <EmptyState icon="archive" title="No archived lessons">Archived lesson logs in the loaded date range appear here.</EmptyState>
+              );
+            }) : <EmptyState icon="archive" title="No archived lessons">Archived lesson logs in the loaded date range appear here.</EmptyState>
           )}
         </div>
       </Card>
 
       <Card title="Editions & Account">
-        <div className="nu-row nu-row--between">
+        <div className="nu-stack nu-stack--sm">
+          <div className="nu-row nu-row--between">
+            <div className="edu-small">
+              {isDemo
+                ? 'Running in local Preview Mode (not synced to Firebase).'
+                : user?.email
+                  ? <>Signed in as <strong>{user.email}</strong> <span className="edu-meta">({user.uid.slice(0, 8)}…)</span></>
+                  : 'Signed in'}
+            </div>
+            <Button variant="danger-soft" onClick={onSignOut}>{isDemo ? 'Exit Preview Mode' : 'Sign Out'}</Button>
+          </div>
           <div className="nu-row">
             <Button variant="secondary" onClick={() => { window.location.href = './astryx.html'; }}>Open Astryx Version</Button>
             <Button variant="outline" onClick={() => { window.location.href = './index.html'; }}>Open Classic Version</Button>
             <Button variant="ghost" onClick={() => { window.location.href = './design-system.html'; }}>Design System Showcase</Button>
           </div>
-          <Button variant="danger-soft" onClick={onSignOut}>{isDemo ? 'Exit Preview Mode' : 'Sign Out'}</Button>
         </div>
       </Card>
     </div>

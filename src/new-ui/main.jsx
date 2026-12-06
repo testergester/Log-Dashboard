@@ -6,15 +6,15 @@ import './app.css';
 import {
   Alert,
   AppShell,
+  Badge,
   Button,
   EduRoot,
   Field,
+  IconButton,
   Input,
   Logo,
-  Menu,
   Modal,
   NavItem,
-  ProfileChip,
   SearchField,
   Select,
   Sidebar,
@@ -34,6 +34,14 @@ import {SettingsView} from './SettingsView.jsx';
 import {XlsJournalImport} from './XlsJournalImport.jsx';
 import {TimetableImportModal} from './TimetableImportModal.jsx';
 import {accentFor, todayIso, useWorkspace} from './useWorkspace.js';
+import {
+  customCardColors,
+  isCustomHexColor,
+  labelForClassColor,
+  readClassColors,
+  setClassColor,
+  suggestUnusedColors,
+} from './class-colors.js';
 
 const WEEKDAY_OPTIONS = [
   {value: '1', label: 'Monday'},
@@ -61,54 +69,139 @@ function UnifiedApp() {
   const xlsImportRef = useRef(null);
   const [clsName, setClsName] = useState('');
   const [clsSubject, setClsSubject] = useState('');
-  const [clsWeekday, setClsWeekday] = useState('1');
-  const [clsStart, setClsStart] = useState('09:00');
-  const [clsEnd, setClsEnd] = useState('10:00');
+  const [clsMeetings, setClsMeetings] = useState([{weekday: '1', start: '09:00', end: '10:00'}]);
   const [clsRoom, setClsRoom] = useState('');
+  const [clsColor, setClsColor] = useState(''); // '' = Auto, preset id, or #rrggbb
   const [savingClass, setSavingClass] = useState(false);
+  const [confirmDeleteClass, setConfirmDeleteClass] = useState(false);
+  const [deletingClass, setDeletingClass] = useState(false);
 
   const openAddClass = () => {
     setClsName('');
     setClsSubject('');
-    setClsWeekday('1');
-    setClsStart('09:00');
-    setClsEnd('10:00');
+    setClsMeetings([{weekday: '1', start: '09:00', end: '10:00'}]);
     setClsRoom('');
+    setClsColor('');
+    setConfirmDeleteClass(false);
     setClassModalTab('xls');
     setClassModal({mode: 'add'});
   };
 
   const openEditClass = (c) => {
+    const rawMeetings = Array.isArray(c.meetings)
+      ? c.meetings
+      : Object.values(c.meetings || {});
+    const normalized = rawMeetings.length
+      ? [...rawMeetings]
+          .sort((a, b) => Number(a.weekday) - Number(b.weekday))
+          .map((m) => ({
+            weekday: String(m.weekday || 1),
+            start: m.start || c.start || '09:00',
+            end: m.end || c.end || '10:00',
+          }))
+      : [{weekday: String(c.weekday || 1), start: c.start || '09:00', end: c.end || '10:00'}];
+    const savedColors = readClassColors();
     setClsName(c.name || '');
     setClsSubject(c.subject || '');
-    setClsWeekday(String(c.weekday || 1));
-    setClsStart(c.start || '09:00');
-    setClsEnd(c.end || '10:00');
-    setClsRoom(c.room || '');
+    setClsMeetings(normalized);
+    setClsRoom(c.room || rawMeetings[0]?.room || '');
+    setClsColor(c.color || savedColors[c.id] || '');
+    setConfirmDeleteClass(false);
     setClassModalTab('manual');
     setClassModal({mode: 'edit', cls: c});
   };
 
+  const updateMeetingRow = (idx, patch) => {
+    setClsMeetings((prev) => prev.map((m, i) => (i === idx ? {...m, ...patch} : m)));
+  };
+
+  const addMeetingRow = () => {
+    setClsMeetings((prev) => {
+      if (prev.length >= 7) return prev;
+      const used = new Set(prev.map((m) => Number(m.weekday)));
+      const nextDay = [1, 2, 3, 4, 5, 6, 7].find((d) => !used.has(d)) || 1;
+      const last = prev[prev.length - 1] || {start: '09:00', end: '10:00'};
+      return [...prev, {weekday: String(nextDay), start: last.start, end: last.end}];
+    });
+  };
+
+  const removeMeetingRow = (idx) => {
+    setClsMeetings((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
+  };
+
+  const meetingValidationError = (() => {
+    if (!clsMeetings.length) return 'Add at least one weekly meeting day.';
+    const seen = new Set();
+    for (const m of clsMeetings) {
+      if (seen.has(m.weekday)) return 'Choose each weekday only once.';
+      seen.add(m.weekday);
+      if (!m.start || !m.end || m.start >= m.end) return 'End time must be after start time for every day.';
+    }
+    return '';
+  })();
+
   const handleSaveClass = async () => {
+    if (meetingValidationError) {
+      toast({title: 'Check schedule', message: meetingValidationError, tone: 'danger'});
+      return;
+    }
     setSavingClass(true);
     try {
-      await ws.mutate('saveClass', {
+      const sorted = [...clsMeetings].sort((a, b) => Number(a.weekday) - Number(b.weekday));
+      const [first, ...rest] = sorted;
+      const saved = await ws.mutate('saveClass', {
         class: {
           ...(classModal?.mode === 'edit' ? {id: classModal.cls.id} : {}),
           name: clsName,
           subject: clsSubject,
-          weekday: Number(clsWeekday),
-          start: clsStart,
-          end: clsEnd,
+          weekday: Number(first.weekday),
+          start: first.start,
+          end: first.end,
           room: clsRoom,
+          color: clsColor || '',
+          meetings: rest.map((m) => ({
+            weekday: Number(m.weekday),
+            start: m.start,
+            end: m.end,
+            room: clsRoom,
+          })),
         },
       });
+      const savedClassId = classModal?.mode === 'edit' ? classModal.cls.id : saved?.id;
+      if (savedClassId) setClassColor(savedClassId, clsColor);
       setClassModal(null);
       toast({title: classModal?.mode === 'edit' ? 'Class updated' : 'Class created', message: clsName, tone: 'success'});
     } catch (e) {
       toast({title: 'Save failed', message: e?.message || 'Check time and overlap rules.', tone: 'danger'});
     } finally {
       setSavingClass(false);
+    }
+  };
+
+  const handleDeleteClass = async () => {
+    const target = classModal?.cls;
+    if (!target || deletingClass) return;
+    setDeletingClass(true);
+    try {
+      const studentCount = (ws.data.students || []).filter((s) => s.officialGroupId === target.id).length;
+      await ws.mutate('archiveClass', {classId: target.id});
+      if (sessionTarget?.classId === target.id) {
+        setSessionTarget(null);
+        setView('home');
+      }
+      setConfirmDeleteClass(false);
+      setClassModal(null);
+      toast({
+        title: 'Class archived',
+        message: studentCount
+          ? `${target.name} and ${studentCount} ${studentCount === 1 ? 'student' : 'students'} moved to Archives in Settings.`
+          : `${target.name} moved to Archives in Settings.`,
+        tone: 'info',
+      });
+    } catch (e) {
+      toast({title: 'Action failed', message: e?.message || 'Could not archive class.', tone: 'danger'});
+    } finally {
+      setDeletingClass(false);
     }
   };
 
@@ -156,13 +249,14 @@ function UnifiedApp() {
 
   const sidebar = (
     <Sidebar
+      collapsible
       logo={<Logo label="Edulog" href="./new-ui.html" />}
       footer={
         <>
           <div className="nu-sidebar-footer">
-            <span className="nu-status-pill">
+            <span className="nu-status-pill" title={ws.isDemo ? 'Preview Mode' : ws.online ? 'Connected' : 'Offline'}>
               <span className={`nu-status-dot${ws.online ? ' is-online' : ''}`} />
-              {ws.isDemo ? 'Preview Mode' : ws.online ? 'Connected' : 'Offline'}
+              <span className="nu-status-text">{ws.isDemo ? 'Preview Mode' : ws.online ? 'Connected' : 'Offline'}</span>
             </span>
           </div>
           <NavItem icon="logout" tone="danger" onClick={ws.signOut}>
@@ -192,20 +286,17 @@ function UnifiedApp() {
   const rail = (
     <RightRail
       data={ws.data}
-      teacherName={ws.teacherName}
       selectedDate={selectedDate}
       onSelectDate={handleSelectDate}
       onOpenSession={openSession}
       onNavigate={setView}
-      onSignOut={ws.signOut}
-      isDemo={ws.isDemo}
     />
   );
 
   const showRail = view === 'home';
 
   return (
-    <AppShell sidebar={sidebar} rail={showRail ? rail : null}>
+    <AppShell className="edu-app--collapsed-sidebar" sidebar={sidebar} rail={showRail ? rail : null}>
       <TopBar>
         <SearchField
           placeholder="Search classes, students, rooms..."
@@ -213,21 +304,6 @@ function UnifiedApp() {
           onChange={(e) => setSearchQuery(e.target.value)}
         />
         <ThemeToggle />
-        {!showRail && (
-          <Menu
-            label="Teacher profile menu"
-            trigger={<ProfileChip name={ws.teacherName} color={accentFor(ws.teacherName)} />}
-            items={[
-              {label: 'Settings & Archives', icon: 'edit', onSelect: () => setView('settings')},
-              'separator',
-              {label: 'Switch to Astryx UI', icon: 'arrowLeft', onSelect: () => { window.location.href = './astryx.html'; }},
-              {label: 'Switch to Classic UI', icon: 'arrowLeft', onSelect: () => { window.location.href = './index.html'; }},
-              {label: 'Design System Showcase', icon: 'sparkle', onSelect: () => { window.location.href = './design-system.html'; }},
-              'separator',
-              {label: ws.isDemo ? 'Exit Preview Mode' : 'Sign Out', icon: 'trash', tone: 'danger', onSelect: ws.signOut},
-            ]}
-          />
-        )}
       </TopBar>
 
       {ws.isDemo && (
@@ -258,6 +334,7 @@ function UnifiedApp() {
           onOpenSession={openSession}
           onNavigate={setView}
           onOpenAddClass={openAddClass}
+          onEditClass={openEditClass}
           onOpenImportTimetable={() => setTimetableImportOpen(true)}
           onMutate={ws.mutate}
         />
@@ -296,6 +373,7 @@ function UnifiedApp() {
       {view === 'settings' && (
         <SettingsView
           data={ws.data}
+          user={ws.user}
           onMutate={ws.mutate}
           isDemo={ws.isDemo}
           onSignOut={ws.signOut}
@@ -304,7 +382,7 @@ function UnifiedApp() {
 
       <Modal
         open={Boolean(classModal)}
-        onClose={() => !xlsBusy && !savingClass && setClassModal(null)}
+        onClose={() => !xlsBusy && !savingClass && !deletingClass && setClassModal(null)}
         size={classModal?.mode === 'add' && classModalTab === 'xls' ? 'lg' : undefined}
         title={classModal?.mode === 'edit' ? 'Edit Class' : 'Add Class'}
         subtitle={
@@ -314,12 +392,44 @@ function UnifiedApp() {
         }
         footer={
           classModal?.mode === 'edit' || classModalTab === 'manual' ? (
-            <>
-              <Button variant="ghost" onClick={() => setClassModal(null)}>Cancel</Button>
-              <Button icon="check" loading={savingClass} disabled={!clsName.trim() || !clsSubject.trim()} onClick={handleSaveClass}>
-                {classModal?.mode === 'edit' ? 'Save Changes' : 'Create Class'}
-              </Button>
-            </>
+            classModal?.mode === 'edit' && confirmDeleteClass ? (
+              <div className="nu-row nu-row--between" style={{width: '100%'}} role="alert">
+                <span className="edu-small" style={{color: 'var(--edu-color-danger-text)', fontWeight: 600}}>
+                  Archive {classModal.cls?.name}? You can restore it anytime in Settings.
+                </span>
+                <div className="nu-row" style={{gap: 8}}>
+                  <Button size="sm" variant="ghost" disabled={deletingClass} onClick={() => setConfirmDeleteClass(false)}>
+                    Cancel
+                  </Button>
+                  <Button size="sm" variant="danger" icon="archive" loading={deletingClass} onClick={handleDeleteClass}>
+                    Archive class
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {classModal?.mode === 'edit' && (
+                  <Button
+                    variant="danger-soft"
+                    icon="trash"
+                    disabled={savingClass || deletingClass}
+                    onClick={() => setConfirmDeleteClass(true)}
+                    style={{marginRight: 'auto'}}
+                  >
+                    Delete class
+                  </Button>
+                )}
+                <Button variant="ghost" disabled={savingClass || deletingClass} onClick={() => setClassModal(null)}>Cancel</Button>
+                <Button
+                  icon="check"
+                  loading={savingClass}
+                  disabled={!clsName.trim() || !clsSubject.trim() || Boolean(meetingValidationError) || deletingClass}
+                  onClick={handleSaveClass}
+                >
+                  {classModal?.mode === 'edit' ? 'Save Changes' : 'Create Class'}
+                </Button>
+              </>
+            )
           ) : null
         }
       >
@@ -378,20 +488,151 @@ function UnifiedApp() {
                 <Input value={clsSubject} onChange={(e) => setClsSubject(e.target.value)} placeholder="e.g. Mathematics" />
               </Field>
             </div>
-            <div className="nu-grid-3">
-              <Field label="Weekday">
-                <Select value={clsWeekday} onChange={(e) => setClsWeekday(e.target.value)} options={WEEKDAY_OPTIONS} />
-              </Field>
-              <Field label="Start">
-                <Input type="time" value={clsStart} onChange={(e) => setClsStart(e.target.value)} />
-              </Field>
-              <Field label="End">
-                <Input type="time" value={clsEnd} onChange={(e) => setClsEnd(e.target.value)} />
-              </Field>
+
+            <div className="nu-meetings-section">
+              <div className="nu-row nu-row--between">
+                <div className="nu-row" style={{gap: 8}}>
+                  <span className="edu-label">Weekly Schedule</span>
+                  <Badge tone="info">{clsMeetings.length} {clsMeetings.length === 1 ? 'day' : 'days'}</Badge>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon="plus"
+                  disabled={clsMeetings.length >= 7}
+                  onClick={addMeetingRow}
+                >
+                  Add day
+                </Button>
+              </div>
+
+              <div className="nu-meetings-list">
+                {clsMeetings.map((m, idx) => (
+                  <div key={idx} className="nu-meeting-row">
+                    <Field label={idx === 0 ? 'Weekday' : undefined}>
+                      <Select
+                        aria-label={`Meeting ${idx + 1} weekday`}
+                        value={m.weekday}
+                        onChange={(e) => updateMeetingRow(idx, {weekday: e.target.value})}
+                        options={WEEKDAY_OPTIONS}
+                      />
+                    </Field>
+                    <Field label={idx === 0 ? 'Start' : undefined}>
+                      <Input
+                        type="time"
+                        aria-label={`Meeting ${idx + 1} start time`}
+                        value={m.start}
+                        onChange={(e) => updateMeetingRow(idx, {start: e.target.value})}
+                      />
+                    </Field>
+                    <Field label={idx === 0 ? 'End' : undefined}>
+                      <Input
+                        type="time"
+                        aria-label={`Meeting ${idx + 1} end time`}
+                        value={m.end}
+                        onChange={(e) => updateMeetingRow(idx, {end: e.target.value})}
+                      />
+                    </Field>
+                    <div className={idx === 0 ? 'nu-meeting-row__remove nu-meeting-row__remove--first' : 'nu-meeting-row__remove'}>
+                      <IconButton
+                        size="sm"
+                        svgIcon="trash"
+                        label={`Remove meeting ${idx + 1}`}
+                        disabled={clsMeetings.length <= 1}
+                        onClick={() => removeMeetingRow(idx)}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {meetingValidationError && (
+                <Alert tone="danger" title="Check schedule">{meetingValidationError}</Alert>
+              )}
             </div>
+
             <Field label="Room" optional>
               <Input value={clsRoom} onChange={(e) => setClsRoom(e.target.value)} placeholder="e.g. Room 204" />
             </Field>
+
+            <div className="nu-color-section">
+              <div className="nu-row nu-row--between">
+                <span className="edu-label">Card Color</span>
+                <span className="edu-small">{labelForClassColor(clsColor)}</span>
+              </div>
+              {(() => {
+                const savedColors = readClassColors();
+                const otherClasses = (ws.data.classes || []).filter(
+                  (c) => c.active && c.id !== classModal?.cls?.id,
+                );
+                const suggestedSwatches = suggestUnusedColors(otherClasses, savedColors, accentFor, {
+                  currentColor: clsColor,
+                  limit: 7,
+                });
+                const isCustomSelected =
+                  isCustomHexColor(clsColor) && !suggestedSwatches.some((s) => s.id === clsColor);
+                return (
+                  <div className="nu-color-picker" role="radiogroup" aria-label="Class card color">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={clsColor === ''}
+                      aria-label="Auto color"
+                      title="Auto color"
+                      className={`nu-color-swatch nu-color-swatch--auto${clsColor === '' ? ' is-selected' : ''}`}
+                      onClick={() => setClsColor('')}
+                    >
+                      A
+                    </button>
+                    {suggestedSwatches.map((swatch) => (
+                      <button
+                        key={swatch.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={clsColor === swatch.id}
+                        aria-label={swatch.label}
+                        title={`${swatch.label} (unused)`}
+                        className={`nu-color-swatch${clsColor === swatch.id ? ' is-selected' : ''}`}
+                        style={{'--nu-swatch-color': swatch.hex}}
+                        onClick={() => setClsColor(swatch.id)}
+                      />
+                    ))}
+                    <label
+                      className={`nu-color-custom${isCustomSelected ? ' is-selected' : ''}`}
+                      title="Pick any custom color"
+                      style={isCustomSelected ? {'--nu-swatch-color': clsColor} : undefined}
+                    >
+                      <input
+                        type="color"
+                        aria-label="Custom class card color"
+                        value={isCustomHexColor(clsColor) ? clsColor : '#0077ff'}
+                        onChange={(e) => setClsColor(e.target.value)}
+                      />
+                      <span className="nu-color-custom__icon" aria-hidden="true">+</span>
+                    </label>
+                  </div>
+                );
+              })()}
+
+              {(() => {
+                const previewColor = clsColor || accentFor(classModal?.cls?.id || clsName || 'new');
+                const custom = isCustomHexColor(previewColor) ? customCardColors(previewColor) : null;
+                const firstSlot = clsMeetings[0] || {start: '09:00', end: '10:00'};
+                return (
+                  <div
+                    className={`nu-color-preview edu-week-cal__event ${custom ? 'edu-week-cal__event--custom' : `edu-week-cal__event--${previewColor}`}`}
+                    style={custom ? custom.cssVars : undefined}
+                  >
+                    <span className="edu-week-cal__event-title">
+                      {clsName.trim() || 'Class preview'}
+                    </span>
+                    <span className="edu-week-cal__event-meta">
+                      {firstSlot.start}–{firstSlot.end}{clsRoom.trim() ? ` · ${clsRoom.trim()}` : clsSubject.trim() ? ` · ${clsSubject.trim()}` : ''}
+                    </span>
+                  </div>
+                );
+              })()}
+            </div>
           </>
         )}
       </Modal>

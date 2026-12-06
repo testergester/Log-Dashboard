@@ -1,4 +1,4 @@
-import React, {useMemo} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {TeachingAnalysis} from '../analysis-model.js';
 import {
   ActivityCard,
@@ -6,26 +6,37 @@ import {
   EmptyState,
   IconButton,
   LinkButton,
-  Menu,
-  ProfileChip,
   Rail,
   ScrollArea,
   Tooltip,
   useToast,
 } from '../design-system/index.js';
 import {accentFor, classMeetingsOnDate, formatLongDate, todayIso} from './useWorkspace.js';
+import {
+  customCardColors,
+  isCustomHexColor,
+  readClassColors,
+  resolveClassColor,
+} from './class-colors.js';
 
 export function RightRail({
   data,
-  teacherName,
   selectedDate,
   onSelectDate,
   onOpenSession,
   onNavigate,
-  onSignOut,
-  isDemo,
 }) {
   const toast = useToast();
+  const [classColors, setClassColors] = useState(() => readClassColors());
+  useEffect(() => {
+    const sync = () => setClassColors(readClassColors());
+    window.addEventListener('dashfirebase:class-colors', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('dashfirebase:class-colors', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
   const activeClasses = useMemo(() => (data.classes || []).filter((c) => c.active), [data.classes]);
 
   // Count review flags across all active classes
@@ -46,22 +57,33 @@ export function RightRail({
     return map;
   }, [data.logs, data.checklists]);
 
-  // Upcoming activities for the selected date
+  // Upcoming activities for the selected date (with 3-state attendance/log status)
   const dayActivities = useMemo(() => {
     const list = [];
     for (const c of activeClasses) {
       const m = classMeetingsOnDate(c, selectedDate);
       if (!m) continue;
-      list.push({cls: c, meeting: m});
+      const hasLog = Boolean((data.logs || []).find((l) => l.classId === c.id && l.date === selectedDate));
+      const hasAttendance = Boolean((data.checklists || []).find((ch) => ch.classId === c.id && ch.date === selectedDate));
+      const status = hasLog && hasAttendance ? 'complete' : (hasLog || hasAttendance) ? 'partial' : 'none';
+      const statusLabel =
+        hasLog && hasAttendance
+          ? 'Fully logged'
+          : hasAttendance
+            ? 'Attendance only'
+            : hasLog
+              ? 'Lesson log only'
+              : 'Not logged';
+      list.push({cls: c, meeting: m, status, statusLabel});
     }
     return list.sort((a, b) => String(a.meeting.start).localeCompare(String(b.meeting.start)));
-  }, [activeClasses, selectedDate]);
+  }, [activeClasses, data.logs, data.checklists, selectedDate]);
 
   const dayNum = Number(selectedDate.slice(8, 10));
 
   return (
     <Rail>
-      <div className="nu-rail-top">
+      <div className="nu-rail-top" style={{justifyContent: 'flex-end'}}>
         <Tooltip content={flagCount ? `${flagCount} student review flags` : 'No student flags'}>
           <IconButton
             label="Review alerts"
@@ -73,20 +95,6 @@ export function RightRail({
             }}
           />
         </Tooltip>
-
-        <Menu
-          label="Teacher profile menu"
-          trigger={<ProfileChip name={teacherName} color={accentFor(teacherName)} />}
-          items={[
-            {label: 'Settings & Archives', icon: 'edit', onSelect: () => onNavigate('settings')},
-            'separator',
-            {label: 'Switch to Astryx UI', icon: 'arrowLeft', onSelect: () => { window.location.href = './astryx.html'; }},
-            {label: 'Switch to Classic UI', icon: 'arrowLeft', onSelect: () => { window.location.href = './index.html'; }},
-            {label: 'Design System Showcase', icon: 'sparkle', onSelect: () => { window.location.href = './design-system.html'; }},
-            'separator',
-            {label: isDemo ? 'Exit Preview Mode' : 'Sign Out', icon: 'trash', tone: 'danger', onSelect: onSignOut},
-          ]}
-        />
       </div>
 
       <Calendar
@@ -107,18 +115,24 @@ export function RightRail({
         {dayActivities.length ? (
           <ScrollArea maxHeight={440}>
             <div className="nu-rail-grid">
-              {dayActivities.map(({cls, meeting}) => {
-                const color = accentFor(cls.id);
+              {dayActivities.map(({cls, meeting, status, statusLabel}) => {
+                const resolved = resolveClassColor(cls, classColors, accentFor);
+                const custom = isCustomHexColor(resolved) ? customCardColors(resolved) : null;
                 return (
                   <button
                     key={cls.id}
                     type="button"
-                    className={`nu-rail-tile nu-rail-tile--${color}`}
+                    className={`nu-rail-tile ${custom ? 'nu-rail-tile--custom' : `nu-rail-tile--${resolved}`}`}
+                    style={custom ? custom.cssVars : undefined}
                     onClick={() => onOpenSession(cls.id, selectedDate)}
                   >
                     <span className="nu-rail-tile__top">
                       <span className="nu-rail-tile__title">{cls.subgroup ? `${cls.name} · G${cls.subgroup}` : cls.name}</span>
-                      <span className="nu-rail-tile__dot" aria-hidden="true" />
+                      <span
+                        className={`nu-rail-tile__dot nu-rail-tile__dot--${status}`}
+                        data-edu-tooltip={statusLabel}
+                        aria-label={statusLabel}
+                      />
                     </span>
                     <span className="nu-rail-tile__time">{meeting.start} – {meeting.end}</span>
                     <span className="nu-rail-tile__sub">{meeting.room || cls.subject}</span>

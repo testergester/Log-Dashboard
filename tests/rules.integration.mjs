@@ -80,13 +80,39 @@ test('bulk student profiles and memberships save atomically with private access'
 });
 test('independent grading settings, assessments, marks, ФО succeed and school nodes deny direct client access',async()=>{
  await assertSucceeds(perform(alice,'alice','saveGradingSettings',{settings:{mode:'termbook',currentTerm:1,academicYear:'2026-2027',foMax:10,sorTotalMax:50,sochTotalMax:40}}));
+ const gsPath=base('alice')+'/gradingSettings/current';
+ const gs=(await get(ref(alice,gsPath))).val();
+ await assertFails(update(ref(alice,gsPath),{revision:gs.revision,updatedAt:serverTimestamp()}));
+ await assertFails(update(ref(alice,gsPath),{revision:gs.revision+1,updatedAt:serverTimestamp(),gradeCutoffs:{5:60,4:70,3:30}}));
+ await assertFails(get(ref(bob,gsPath)));
  const s=Object.values((await get(ref(alice,base('alice')+'/students'))).val())[0];
  const a=await assertSucceeds(perform(alice,'alice','saveAssessment',{assessment:{classId:'B',term:1,type:'СОР',name:'СОР 1',date:'2026-10-15',parts:[{name:'P1',skill:'Reading',max:20},{name:'P2',skill:'Writing',max:15},{name:'P3',skill:'Speaking',max:15}]}}));
  await assertSucceeds(perform(alice,'alice','saveAssessmentRow',{assessmentId:a.result.id,studentId:s.id,scores:[18.5,14,13]}));
  await assertSucceeds(perform(alice,'alice','saveFormativeMark',{classId:'B',term:1,academicYear:'2026-2027',studentId:s.id,score:9.5}));
+ await assertFails(get(ref(bob,base('alice')+'/assessments')));
+ await assertFails(get(ref(bob,base('alice')+'/termFormative')));
  await assertSucceeds(perform(alice,'alice','archiveAssessment',{assessmentId:a.result.id,reason:'Done'}));
  await assertSucceeds(perform(alice,'alice','restoreAssessment',{assessmentId:a.result.id}));
- await assertFails(get(ref(alice,'teachingDashboard/v1/schools/SCH-1')));
- await assertFails(set(ref(alice,'teachingDashboard/v1/schools/SCH-1/meta'),{id:'SCH-1'}));
- await assertFails(get(ref(bob,'teachingDashboard/v1/loginAliases/x')));
+ for(const restricted of ['schools/SCH-1','schoolKeys/k1','loginAliases/x','authThrottles/t1','userSchoolMap/alice']){
+  await assertFails(get(ref(alice,'teachingDashboard/v1/'+restricted)));
+  await assertFails(set(ref(alice,'teachingDashboard/v1/'+restricted),{id:'injected'}));
+  await assertFails(get(ref(guest,'teachingDashboard/v1/'+restricted)));
+ }
+});
+test('dual-name sourceName immutability, subjectGroups, and timetable activity/subgroup rules are enforced',async()=>{
+ const added=await assertSucceeds(perform(alice,'alice','saveStudent',{student:{classId:'B',name:'Qodirov Shavkat',sourceName:'Қодиров Шавкат',subjectGroups:{english:1}}}));
+ const stPath=base('alice')+'/students/'+key(added.result.student.id);
+ const st=(await get(ref(alice,stPath))).val();
+ assert.equal(st.sourceName,'Қодиров Шавкат');
+ await assertSucceeds(update(ref(alice,stPath),{name:'Kodirov Shavkat',revision:st.revision+1,updatedAt:serverTimestamp()}));
+ await assertFails(update(ref(alice,stPath),{sourceName:'Tampered Name',revision:st.revision+2,updatedAt:serverTimestamp()}));
+ await assertFails(update(ref(alice,stPath),{'subjectGroups/english':3,revision:st.revision+2,updatedAt:serverTimestamp()}));
+ const clsOut=await assertSucceeds(perform(alice,'alice','saveClass',{class:{requestedId:'ECA-1',name:'Debate Club',subject:'English',weekday:6,start:'14:00',end:'15:00',room:'101',scheduled:false,activityType:'eca',subgroup:2}}));
+ const clsPath=base('alice')+'/timetable/'+key(clsOut.result?.id||'ECA-1');
+ const cls=(await get(ref(alice,clsPath))).val();
+ await assertFails(update(ref(alice,clsPath),{activityType:'invalid_type',revision:cls.revision+1,updatedAt:serverTimestamp()}));
+ await assertFails(update(ref(alice,clsPath),{subgroup:3,revision:cls.revision+1,updatedAt:serverTimestamp()}));
+ await assertFails(set(ref(alice,clsPath),null));
+ await assertSucceeds(update(ref(alice,clsPath),{active:false,revision:cls.revision+1,updatedAt:serverTimestamp()}));
+ await assertSucceeds(set(ref(alice,clsPath),null));
 });

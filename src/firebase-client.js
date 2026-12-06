@@ -34,7 +34,9 @@ export function observeAuth(fn){authObservers.add(fn);if(!configured)queueMicrot
 export function observeConnection(fn){connectionObservers.add(fn);fn(online);return()=>connectionObservers.delete(fn);}
 export async function login(){
   if(!configured)throw new Error('Firebase has not been configured yet. See the setup guide.');
-  await signInWithPopup(auth,new GoogleAuthProvider());
+  const provider=new GoogleAuthProvider();
+  provider.setCustomParameters({prompt:'select_account'});
+  await signInWithPopup(auth,provider);
 }
 // Password auth is available only against the local emulator, never on the live UI.
 export async function emulatorLogin(email,password){
@@ -84,7 +86,7 @@ export async function request(action,fields={}){
   const uid=user.uid,epoch=generation;
   if(action==='load')return load(fields.range);
   if(!online || (typeof navigator!=='undefined' && navigator.onLine===false))throw new Error('You are offline. Your changes are unsaved. Reconnect before saving.');
-  if(action==='deleteClass'){await load();check(uid,epoch);}
+  if(action==='deleteClass'||action==='bulkDeleteClasses'){await load();check(uid,epoch);}
   const ctx={uuid:()=>crypto.randomUUID(),timestamp:serverTimestamp(),today:new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tashkent',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())};
   const before=structuredClone(cache);
   const {changes,result}=mutation(before,action,fields,ctx);

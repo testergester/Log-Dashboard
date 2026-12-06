@@ -20,10 +20,16 @@ test('built production server serves dashboard, health and authenticated API wit
     for(const route of ['/astryx.html','/astryx-analysis.html']){
       const alternate=await fetch(base+route);assert.equal(alternate.status,200);assert.match(await alternate.text(),/astryx-workspace/);
     }
+    for(const route of ['/new-ui.html','/design-system.html']){
+      assert.equal((await fetch(base+route)).status,200);
+    }
     const asset=html.match(/src="([^"]+\.js)"/)[1];const js=await fetch(new URL(asset,base+'/'));assert.equal(js.status,200);assert.match(js.headers.get('cache-control'),/immutable/);assert.doesNotMatch(await js.text(),/hosting-test-secret/);
-    for(const route of ['/.env.server','/server/index.mjs','/server/timetable-api.mjs','/.git/config'])assert.equal((await fetch(base+route)).status,404);
+    for(const route of ['/.env.server','/firebase-service-account.json','/server/index.mjs','/server/timetable-api.mjs','/.git/config'])assert.equal((await fetch(base+route)).status,404);
     const request=(origin)=>fetch(base+'/api/timetable/extract',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:'{}'});
     assert.equal((await request('https://dashboard.example')).status,401);
     assert.equal((await request('https://untrusted.example')).status,403);
+    const schoolReq=(origin)=>fetch(base+'/api/school/me',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:'{}'});
+    assert.equal((await schoolReq('https://dashboard.example')).status,401);
+    assert.equal((await schoolReq('https://untrusted.example')).status,403);
   }finally{child.kill('SIGTERM');await exited;}
 });

@@ -17,6 +17,7 @@ import {
   Select,
   useToast,
 } from '../design-system/index.js';
+import {formatShortDate, recordClassJournalDate} from './useWorkspace.js';
 
 const CREATE_NEW_CLASS = '__create__';
 
@@ -169,6 +170,7 @@ export const XlsJournalImport = React.forwardRef(function XlsJournalImport(
           subject: item.parsed.subject,
           subjectId: item.parsed.subjectId,
           group: item.parsed.group,
+          exportDate: item.parsed.exportDate || undefined,
           createClassIfMissing: createNew,
           students,
           confirmRepeatedNames: Boolean(item.confirmRepeatedNames),
@@ -176,6 +178,12 @@ export const XlsJournalImport = React.forwardRef(function XlsJournalImport(
         if (res?.createdClass) {
           createdClasses += 1;
           createdByClassId.set(item.parsed.classId, res.classId || targetId);
+        }
+        if (item.parsed.exportDate) {
+          recordClassJournalDate(res?.classId || targetId, {
+            date: item.parsed.exportDate,
+            action: res?.createdClass ? 'added' : 'updated',
+          });
         }
         totalAdded += res?.count ?? item.analysis.readyCount;
         totalSkipped += res?.skipped ?? item.analysis.skippedExistingCount;
@@ -280,6 +288,7 @@ export const XlsJournalImport = React.forwardRef(function XlsJournalImport(
                     {item.parsed.group ? `Group ${item.parsed.group}` : 'Whole class'}
                   </Badge>
                   <Badge>{item.parsed.yearId}</Badge>
+                  {item.parsed.exportDate && <Badge>Date: {formatShortDate(item.parsed.exportDate)}</Badge>}
                   {item.parsed.teacherName && <Badge>Teacher: {item.parsed.teacherName}</Badge>}
                 </div>
 

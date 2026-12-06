@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mutation,viewData,key,meetingKey} from '../src/data-model.js';
 import {TeachingAnalysis} from '../src/analysis-model.js';
+import {customCardColors,contrastRatio,suggestUnusedColors} from '../src/new-ui/class-colors.js';
 let n=0;const ctx={uuid:()=>`id-${++n}`,today:'2026-10-15',timestamp:1234};
 function apply(db,action,fields){const out=mutation(db,action,fields,ctx);for(const[path,v]of Object.entries(out.changes)){const[s,id]=path.split('/');db[s]??={};if(v===null)delete db[s][id];else db[s][id]=v;}return out.result;}
 const group={requestedId:'10.B',name:'Class B',subject:'English',weekday:4,start:'09:00',end:'09:45',room:'1'};
@@ -45,20 +46,49 @@ test('bulk group actions archive, restore, set room, and permanently delete arch
  apply(db,'bulkArchiveClasses',{classIds:['10.B','9.A']});
  assert.equal(db.timetable[key('10.B')].active,false);
  assert.equal(db.timetable[key('9.A')].active,false);
- // Archiving preserves group data until restored
- assert.equal(Object.keys(db.students).length,1);
+ // Archiving a class archives its students with it while preserving lesson logs
+ assert.equal(Object.keys(db.students).length,0);
+ assert.equal(Object.keys(db.archivedStudents).length,1);
+ assert.equal(db.archivedStudents[key(bob.id)].name,'Bob');
+ assert.equal(Object.values(db.classStudents).every(e=>!e.active),true);
  assert.equal(Object.keys(db.lessonLogs).length,1);
  apply(db,'bulkRestoreClasses',{classIds:['10.B']});
  assert.equal(db.timetable[key('10.B')].active,true);
- // Permanent delete removes the group and all of its data
+ // Permanent delete removes the group and all of its data (including archived students)
  apply(db,'deleteClass',{classId:'9.A'});
  assert.equal(db.timetable[key('9.A')],undefined);
  assert.equal(Object.keys(db.students).length,0);
+ assert.equal(Object.keys(db.archivedStudents).length,0);
  assert.equal(Object.keys(db.classStudents).length,0);
  assert.equal(Object.keys(db.lessonLogs).length,0);
  assert.equal(Object.keys(db.attendanceChecklists).length,0);
  assert.equal(Object.keys(db.assessments).length,0);
  assert.equal(Object.keys(db.termFormative).length,0);
+});
+test('bulk permanent delete removes archived classes, students, and lessons',()=>{
+ const db={};
+ apply(db,'saveClass',{class:{requestedId:'10_A',name:'10 A',subject:'English',weekday:1,start:'08:00',end:'08:45',room:'101'}});
+ apply(db,'saveClass',{class:{requestedId:'10_B',name:'10 B',subject:'English',weekday:2,start:'08:00',end:'08:45',room:'102'}});
+ const {student:s1}=apply(db,'saveStudent',{student:{name:'Alice',classId:'10_A'}});
+ const {student:s2}=apply(db,'saveStudent',{student:{name:'Bob',classId:'10_A'}});
+ const {student:s3}=apply(db,'saveStudent',{student:{name:'Cara',classId:'10_B'}});
+ apply(db,'saveLog',{log:{classId:'10_A',date:'2026-10-15',notes:'L1'}});
+ apply(db,'saveLog',{log:{classId:'10_A',date:'2026-10-16',notes:'L2'}});
+ apply(db,'archiveLog',{classId:'10_A',date:'2026-10-15',reason:'Old'});
+ apply(db,'archiveLog',{classId:'10_A',date:'2026-10-16',reason:'Old'});
+ apply(db,'bulkDeleteLogs',{logs:[{classId:'10_A',date:'2026-10-15'},{classId:'10_A',date:'2026-10-16'}]});
+ assert.equal(Object.keys(db.archivedLessonLogs).length,0);
+ apply(db,'archiveClass',{classId:'10_A'});
+ assert.equal(Object.keys(db.students).length,1);
+ assert.equal(Object.keys(db.archivedStudents).length,2);
+ apply(db,'bulkDeleteStudents',{studentIds:[s1.id,s2.id]});
+ assert.equal(Object.keys(db.archivedStudents).length,0);
+ assert.equal(Object.values(db.classStudents).filter(e=>e.classId==='10_A').length,0);
+ apply(db,'archiveClass',{classId:'10_B'});
+ assert.equal(db.archivedStudents[key(s3.id)].name,'Cara');
+ apply(db,'bulkDeleteClasses',{classIds:['10_A','10_B']});
+ assert.equal(Object.keys(db.timetable).length,0);
+ assert.equal(Object.keys(db.archivedStudents).length,0);
 });
 test('clearTimetable clears weekly schedule while keeping active classes and students intact',()=>{
  const db={};
@@ -79,4 +109,36 @@ test('saveChecklist allows Group 1-only attendance when class subgroup is 1',()=
  apply(db,'saveStudent',{student:{name:'Vali',classId:'11_A',subjectGroups:{english:2}}});
  const saved=apply(db,'saveChecklist',{checklist:{classId:'11_A',date:'2026-10-15',records:[{studentId:g1.id,attendance:'present',participation:1,note:''}]}});
  assert.equal(saved.recordCount,1);
+});
+test('customCardColors guarantees WCAG AA contrast (>= 4.5:1) across light, dark, and vivid hex backgrounds',()=>{
+ for(const hex of ['#ffffff','#000000','#ffe600','#0f172a','#ff1d86','#d1fae5','#0077ff','#7c3aed','#f97316']){
+  const theme=customCardColors(hex);
+  assert.ok(theme,`expected theme for ${hex}`);
+  assert.ok(contrastRatio(theme.bg,theme.fg)>=4.5,`contrast too low for ${hex}: ${theme.contrast}`);
+ }
+ assert.equal(customCardColors('#ffe600').useDarkText,true);
+ assert.equal(customCardColors('#0f172a').useDarkText,false);
+ assert.equal(customCardColors('invalid'),null);
+ const otherClasses=[{id:'a',active:true},{id:'b',active:true},{id:'c',active:true},{id:'d',active:true}];
+ const colorMap={a:'blue',b:'pink',c:'green',d:'orange'};
+ const suggested=suggestUnusedColors(otherClasses,colorMap,()=>'blue',{limit:7});
+ assert.equal(suggested.length,7);
+ for(const taken of ['blue','pink','green','orange'])assert.equal(suggested.some(s=>s.id===taken),false);
+});
+test('saveClass and importJournal persist and clear color and journalDate in timetable records',()=>{
+ const db={};
+ const c=apply(db,'saveClass',{class:{requestedId:'8_E',name:'8 E',subject:'English',weekday:1,start:'08:00',end:'08:45',room:'101',color:'#0d9488',journalDate:'2026-12-03'}});
+ assert.equal(c.color,'#0d9488');
+ assert.equal(c.journalDate,'2026-12-03');
+ // Editing other fields preserves color and journalDate
+ const c2=apply(db,'saveClass',{class:{id:'8_E',name:'8 E',subject:'English',weekday:1,start:'08:00',end:'08:45',room:'202'}});
+ assert.equal(c2.color,'#0d9488');
+ assert.equal(c2.journalDate,'2026-12-03');
+ // Passing empty string clears color back to auto
+ const c3=apply(db,'saveClass',{class:{id:'8_E',name:'8 E',subject:'English',weekday:1,start:'08:00',end:'08:45',room:'202',color:''}});
+ assert.equal(c3.color,undefined);
+ assert.equal(c3.journalDate,'2026-12-03');
+ // importJournal stamps exportDate onto class record
+ apply(db,'importJournal',{classId:'8_E',className:'8 E',subject:'English',subjectId:'english',group:1,exportDate:'2026-12-04',students:[{name:'Ali Karimov',sourceName:'Ali Karimov'}]});
+ assert.equal(db.timetable[key('8_E')].journalDate,'2026-12-04');
 });

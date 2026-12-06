@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DEFAULT_GRADING_POLICY, decimalSum, assessmentResult, quarterCalculation,
+  DEFAULT_GRADING_POLICY, DEFAULT_BELL_SCHEDULE, computeAfternoonStart, buildBellPeriods,
+  decimalSum, assessmentResult, quarterCalculation,
   quarterSummary, skillBreakdown, foAdvisor, boundaryProximity,
 } from '../src/grading-rules.js';
 import { RowSave } from '../src/row-saves.js';
@@ -148,4 +149,21 @@ test('Independent Teacher data-model mutations handle grading settings, assessme
   assert.equal(viewData(db).assessments.length, 0);
   apply('restoreAssessment', { assessmentId: a.id });
   assert.equal(viewData(db).assessments.length, 1);
+});
+
+test('default bell schedule starts afternoon shift immediately after morning shift with no extra break', () => {
+  assert.equal(DEFAULT_BELL_SCHEDULE.afternoonStart, '13:00');
+  const def = buildBellPeriods();
+  assert.equal(def.morning[5].start, '12:10');
+  assert.equal(def.morning[5].end, '12:55');
+  assert.equal(def.afternoon[0].start, '13:00');
+
+  const noBreak = buildBellPeriods({ dayStart: '08:00', periodMinutes: 45, breakMinutes: 0, periodsPerShift: 6 });
+  assert.equal(noBreak.morning[5].end, '12:30');
+  assert.equal(noBreak.afternoon[0].start, '12:30');
+
+  assert.equal(computeAfternoonStart({ dayStart: '08:30', periodMinutes: 40, breakMinutes: 10, periodsPerShift: 6 }), '13:30');
+
+  const custom = buildBellPeriods({ dayStart: '08:00', afternoonStart: '13:30', periodMinutes: 45, breakMinutes: 5, periodsPerShift: 6 });
+  assert.equal(custom.afternoon[0].start, '13:30');
 });

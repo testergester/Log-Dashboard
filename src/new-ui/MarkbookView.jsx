@@ -9,7 +9,7 @@ import {
   quarterSummary,
 } from '../grading-rules.js';
 import {createTermbookPdf, downloadPdfBytes, loadBrowserPdfAssets} from '../pdf-export.js';
-import {loadSheetJs, parseJournalXls} from '../journal-import.js';
+import {XlsJournalImport} from './XlsJournalImport.jsx';
 import {
   Alert,
   Avatar,
@@ -43,9 +43,10 @@ export function MarkbookView({data, onMutate}) {
   const academicYear = settings.academicYear || '2026-2027';
 
   const [addOpen, setAddOpen] = useState(false);
+  const [xlsOpen, setXlsOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newType, setNewType] = useState('СОР');
-  const [newMax, setNewMax] = useState('24');
+  const [newMax, setNewMax] = useState('25');
   const [newSkill, setNewSkill] = useState('Problem Solving');
   const [exporting, setExporting] = useState(false);
 
@@ -183,24 +184,6 @@ export function MarkbookView({data, onMutate}) {
     }
   };
 
-  const handleJournalUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const xlsx = await loadSheetJs();
-      const parsed = parseJournalXls(new Uint8Array(await file.arrayBuffer()), file.name, xlsx);
-      toast({
-        title: 'Journal parsed',
-        message: `Found ${parsed.names?.length || 0} students in ${file.name}.`,
-        tone: 'info',
-      });
-    } catch (err) {
-      toast({title: 'Journal parse error', message: err?.message || 'Unsupported file.', tone: 'danger'});
-    } finally {
-      e.target.value = '';
-    }
-  };
-
   if (!cls) {
     return (
       <Card>
@@ -233,10 +216,7 @@ export function MarkbookView({data, onMutate}) {
             style={{width: 120}}
             options={[1, 2, 3, 4].map((t) => ({value: String(t), label: `Term ${t}`}))}
           />
-          <label className="edu-btn edu-btn--ghost" style={{cursor: 'pointer'}}>
-            Import XLS
-            <input type="file" accept=".xls,.xlsx,.csv" hidden onChange={handleJournalUpload} />
-          </label>
+          <Button variant="ghost" icon="upload" onClick={() => setXlsOpen(true)}>Import XLS</Button>
           <Button variant="secondary" icon="download" loading={exporting} onClick={handleExportPdf}>Export PDF</Button>
           <Button icon="plus" onClick={() => setAddOpen(true)}>Add assessment</Button>
         </div>
@@ -245,8 +225,8 @@ export function MarkbookView({data, onMutate}) {
       <div className="nu-grid-4">
         <StatCard label="Students" value={students.length} icon="user" color="blue" />
         <StatCard label="Assessments" value={termAssessments.length} icon="book" color="pink" />
-        <StatCard label="Class Average" value={summary.average != null ? `${summary.average.toFixed(1)}%` : '—'} icon="chart" color="green" />
-        <StatCard label="Quality (4 & 5)" value={summary.qualityRate != null ? `${Math.round(summary.qualityRate)}%` : '—'} icon="sparkle" color="orange" />
+        <StatCard label="Class Average" value={summary.average != null ? `${summary.average.toFixed(2)} / 5` : '—'} icon="chart" color="green" />
+        <StatCard label="Quality (4 & 5)" value={summary.quality != null ? `${Math.round(summary.quality)}%` : '—'} icon="sparkle" color="orange" />
       </div>
 
       <Card title={`${cls.name} · Term ${term} Gradebook`}>
@@ -272,6 +252,7 @@ export function MarkbookView({data, onMutate}) {
                 numeric: true,
                 render: ({student}) => (
                   <Input
+                    key={`${student.id}_fo_${formativeRecord.scores?.[student.id] ?? ''}`}
                     type="number"
                     min={0}
                     max={policy.foMax}
@@ -289,14 +270,17 @@ export function MarkbookView({data, onMutate}) {
                 numeric: true,
                 render: ({student}) => {
                   const res = assessmentResult(a, student.id);
+                  const hasAnyScore = (a.marks?.[student.id] || []).some((v) => typeof v === 'number' && Number.isFinite(v));
+                  const shown = hasAnyScore ? res.total : '';
                   return (
                     <Input
+                      key={`${student.id}_${a.id}_${shown}`}
                       type="number"
                       min={0}
                       max={assessmentMax(a)}
                       step="0.5"
                       className="nu-score-input"
-                      defaultValue={res.earned ?? ''}
+                      defaultValue={shown}
                       onBlur={(e) => handleAssessmentScore(a, student.id, e.target.value)}
                       aria-label={`${a.name || a.title} for ${student.name}`}
                     />
@@ -305,17 +289,21 @@ export function MarkbookView({data, onMutate}) {
               })),
               {
                 key: 'total',
-                header: 'Quarter %',
+                header: 'Quarter',
                 numeric: true,
-                render: ({calc}) => <strong>{calc.roundedScore != null ? `${calc.roundedScore}%` : '—'}</strong>,
+                render: ({calc}) => (
+                  <strong title={calc.complete ? undefined : calc.reason}>
+                    {calc.complete && calc.rounded != null ? `${calc.rounded}/${calc.totalMax || 100}` : '—'}
+                  </strong>
+                ),
               },
               {
                 key: 'grade',
                 header: 'Grade',
                 numeric: true,
                 render: ({calc}) => {
-                  const g = calc.grade ?? (calc.roundedScore != null ? gradeForScore(calc.roundedScore, policy) : null);
-                  if (g == null) return <Badge>Pending</Badge>;
+                  const g = calc.complete ? (calc.grade ?? (calc.rounded != null ? gradeForScore(calc.rounded, policy) : null)) : null;
+                  if (g == null) return <Badge title={calc.reason}>Pending</Badge>;
                   return <Badge dot tone={g >= 4 ? 'success' : g === 3 ? 'warning' : 'danger'}>Grade {g}</Badge>;
                 },
               },
@@ -327,6 +315,16 @@ export function MarkbookView({data, onMutate}) {
           </EmptyState>
         )}
       </Card>
+
+      <Modal
+        open={xlsOpen}
+        onClose={() => setXlsOpen(false)}
+        title="Import .xls Subject Journal"
+        subtitle="Upload official Журнал предмета (.xls) files with Uzbek Latin dual-name review."
+        footer={<Button variant="ghost" onClick={() => setXlsOpen(false)}>Close</Button>}
+      >
+        <XlsJournalImport data={data} onMutate={onMutate} onClose={() => setXlsOpen(false)} />
+      </Modal>
 
       <Modal
         open={addOpen}

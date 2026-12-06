@@ -28,7 +28,9 @@ Set these public Firebase variables **during the build** using the existing web-
 Set these **on the running server** using the hosting platform's environment/secret settings:
 
 - `DEEPSEEK_API_KEY`: private DeepSeek key. Never prefix it with `VITE_`, bundle it, or upload local `.env` files publicly.
+- `OPENROUTER_API_KEY` *(optional)* & `OPENROUTER_MODELS` *(optional)*: automatic fallback vision/text models if DeepSeek fails or returns invalid JSON.
 - `FIREBASE_PROJECT_ID=dashfirebase-9f0aa`: must match the frontend Firebase project.
+- `FIREBASE_SERVICE_ACCOUNT` *(required for School-Managed Mode)*: path to a Firebase Admin SDK service-account JSON file or raw JSON string (`GOOGLE_APPLICATION_CREDENTIALS` is also accepted). Never prefix with `VITE_` or commit to Git.
 - `APP_ORIGIN=https://your-domain.example`: exact public HTTPS origin with no path or trailing slash. This lets the API validate browser origins behind the host's HTTPS reverse proxy.
 - `PORT`: normally supplied by the host; defaults to 5175. `HOST` optionally overrides the default binding.
 

@@ -8,3 +8,7 @@ dist/
 test-evidence/
 .pnpm-store/
 logs/
+firebase-service-account*.json
+*firebase-adminsdk*.json
+lighthouse*.json
+*.lighthouse.json

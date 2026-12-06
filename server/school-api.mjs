@@ -7,10 +7,14 @@ import { HttpError } from './school-policy.mjs';
 import { SchoolService } from './school-service.mjs';
 
 function loadServiceAccount(env) {
-  const raw = env.FIREBASE_SERVICE_ACCOUNT;
+  const raw = String(env.FIREBASE_SERVICE_ACCOUNT || env.GOOGLE_APPLICATION_CREDENTIALS || '').trim();
   if (!raw) return null;
-  if (raw.trim().startsWith('{')) return JSON.parse(raw);
-  return JSON.parse(readFileSync(raw, 'utf8'));
+  try {
+    if (raw.startsWith('{')) return JSON.parse(raw);
+    return JSON.parse(readFileSync(raw, 'utf8'));
+  } catch (err) {
+    throw new HttpError(503, `Could not load FIREBASE_SERVICE_ACCOUNT (${err?.code === 'ENOENT' ? 'file not found' : 'invalid JSON'}).`);
+  }
 }
 
 function createAdminAdapter(env, fetchImpl = fetch) {

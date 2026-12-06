@@ -104,7 +104,9 @@ export function createTimetableApi({env=process.env,fetchImpl=fetch,verifyToken,
     const send=(status,payload)=>{if(!res.destroyed){res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(payload));}};
     try{
       if(req.method!=='POST')throw error(405,'Use POST to read a timetable image.');
-      if(req.headers.origin && req.headers.origin!==(env.APP_ORIGIN||'http://'+req.headers.host))throw error(403,'Open image import from this dashboard.');
+      const allowedOrigin=env.APP_ORIGIN||'http://'+req.headers.host;
+      const sameLoopbackHost=Boolean(req.headers.host&&/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(allowedOrigin)&&req.headers.origin==='http://'+req.headers.host);
+      if(req.headers.origin && req.headers.origin!==allowedOrigin && !sameLoopbackHost)throw error(403,'Open image import from this dashboard.');
       if(!req.headers['content-type']?.startsWith('application/json'))throw error(415,'Send an image as JSON.');
       const token=/^Bearer (.+)$/.exec(req.headers.authorization||'')?.[1];
       if(!token)throw error(401,'Please sign in before importing a timetable.');

@@ -9,9 +9,12 @@ import {
   Chip,
   EmptyState,
   Input,
+  LinearProgress,
   Modal,
   ScrollArea,
+  Select,
   StatCard,
+  SvgIcon,
   Table,
 } from '../design-system/index.js';
 import {accentFor, addDays, todayIso} from './useWorkspace.js';
@@ -24,6 +27,7 @@ export function AnalysisView({data, searchQuery}) {
   const [selectedIds, setSelectedIds] = useState([]);
   const [startDate, setStartDate] = useState(() => addDays(todayIso(), -60));
   const [endDate, setEndDate] = useState(() => todayIso());
+  const [term, setTerm] = useState(() => Number(data.gradingSettings?.currentTerm || 1));
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [detailStudent, setDetailStudent] = useState(null);
 
@@ -34,8 +38,9 @@ export function AnalysisView({data, searchQuery}) {
       groups: effectiveClassIds,
       start: startDate,
       end: endDate,
+      term,
     });
-  }, [data, effectiveClassIds, startDate, endDate]);
+  }, [data, effectiveClassIds, startDate, endDate, term]);
 
   const students = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -77,6 +82,13 @@ export function AnalysisView({data, searchQuery}) {
           </p>
         </div>
         <div className="nu-row">
+          <Select
+            aria-label="Term"
+            value={String(term)}
+            onChange={(e) => setTerm(Number(e.target.value))}
+            style={{width: 115}}
+            options={[1, 2, 3, 4].map((t) => ({value: String(t), label: `Term ${t}`}))}
+          />
           <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} style={{width: 155}} aria-label="Start date" />
           <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} style={{width: 155}} aria-label="End date" />
           <Button variant={onlyFlagged ? 'danger' : 'secondary'} onClick={() => setOnlyFlagged((v) => !v)}>
@@ -120,15 +132,92 @@ export function AnalysisView({data, searchQuery}) {
           color="orange"
         />
         <StatCard
-          label="Days Recorded"
-          value={report.days?.length || 0}
-          icon="calendar"
+          label="Quarter Quality"
+          value={report.quarterSummary?.quality != null ? `${Math.round(report.quarterSummary.quality)}%` : '—'}
+          delta={report.quarterSummary?.assessed ? `Mean ${report.quarterSummary.average?.toFixed(2) ?? '—'}/5` : `Term ${term}`}
+          icon="book"
           color="pink"
         />
       </div>
 
+      <div className="nu-grid-even">
+        <Card title={`PEDTECH Attendance × Mastery (Term ${term})`}>
+          <div className="nu-stack nu-stack--sm">
+            <div className="nu-quad-tile nu-quad-tile--orange">
+              <div className="nu-quad-tile__left">
+                <span className="nu-quad-tile__icon" aria-hidden="true"><SvgIcon name="warning" /></span>
+                <div className="nu-quad-tile__body">
+                  <span className="nu-quad-tile__label">Attendance Barrier</span>
+                  <span className="nu-quad-tile__hint">Low attendance + low/pending mastery</span>
+                </div>
+              </div>
+              <strong className="nu-quad-tile__value">{report.quadrants?.attendanceBarrier ?? 0}</strong>
+            </div>
+            <div className="nu-quad-tile nu-quad-tile--pink">
+              <div className="nu-quad-tile__left">
+                <span className="nu-quad-tile__icon" aria-hidden="true"><SvgIcon name="danger" /></span>
+                <div className="nu-quad-tile__body">
+                  <span className="nu-quad-tile__label">Skill Gap</span>
+                  <span className="nu-quad-tile__hint">Present, struggling on skills/marks</span>
+                </div>
+              </div>
+              <strong className="nu-quad-tile__value">{report.quadrants?.skillGap ?? 0}</strong>
+            </div>
+            <div className="nu-quad-tile nu-quad-tile--blue">
+              <div className="nu-quad-tile__left">
+                <span className="nu-quad-tile__icon" aria-hidden="true"><SvgIcon name="info" /></span>
+                <div className="nu-quad-tile__body">
+                  <span className="nu-quad-tile__label">Boundary Watch</span>
+                  <span className="nu-quad-tile__hint">Within 4 pts of next grade cutoff</span>
+                </div>
+              </div>
+              <strong className="nu-quad-tile__value">{report.quadrants?.boundaryWatch ?? 0}</strong>
+            </div>
+            <div className="nu-quad-tile nu-quad-tile--green">
+              <div className="nu-quad-tile__left">
+                <span className="nu-quad-tile__icon" aria-hidden="true"><SvgIcon name="check" /></span>
+                <div className="nu-quad-tile__body">
+                  <span className="nu-quad-tile__label">Quality (4–5)</span>
+                  <span className="nu-quad-tile__hint">Meeting or exceeding target mastery</span>
+                </div>
+              </div>
+              <strong className="nu-quad-tile__value">{report.quadrants?.quality ?? 0}</strong>
+            </div>
+          </div>
+        </Card>
+
+        <Card title={`Skill Mastery Heatmap (Term ${term})`}>
+          {report.skills?.length ? (
+            <div className="nu-stack" style={{gap: 12}}>
+              {report.skills.map((sk) => {
+                const pct = Math.round(sk.percentage ?? 0);
+                return (
+                  <div key={sk.skill} className="nu-stack" style={{gap: 4}}>
+                    <div className="nu-row nu-row--between">
+                      <strong>{sk.skill}</strong>
+                      <span className="edu-small">{pct}% ({sk.count} marks)</span>
+                    </div>
+                    <LinearProgress
+                      value={pct}
+                      tone={pct < 60 ? 'danger' : pct >= 85 ? 'success' : 'primary'}
+                      label={sk.skill}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <EmptyState icon="book" title="No skill marks yet">
+              Add skill-tagged СОР or СОЧ assessments in Markbook to see skill mastery here.
+            </EmptyState>
+          )}
+        </Card>
+      </div>
+
       <Card title="Daily Attendance Trend (%)">
-        <AreaChart data={dailyChart} min={0} max={100} step={25} label="Daily attendance trend" />
+        <div className="nu-trend-chart">
+          <AreaChart data={dailyChart} min={0} max={100} step={25} width={920} height={200} pad={{l: 42, r: 12, t: 12, b: 26}} label="Daily attendance trend" />
+        </div>
       </Card>
 
       <Card title={`Students (${students.length})`}>
@@ -164,6 +253,15 @@ export function AnalysisView({data, searchQuery}) {
                 header: 'Points',
                 numeric: true,
                 render: (s) => (s.points > 0 ? `+${s.points}` : String(s.points ?? 0)),
+              },
+              {
+                key: 'quarter',
+                header: `Term ${term}`,
+                numeric: true,
+                render: (s) =>
+                  s.quarter?.complete
+                    ? `${s.quarter.rounded}/${s.quarter.totalMax || 100} · G${s.quarter.grade}`
+                    : '—',
               },
               {
                 key: 'signal',
