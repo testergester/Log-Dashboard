@@ -41,9 +41,9 @@ export const TeachingAnalysis = (() => {
     (data.students || []).forEach(s => identities.set(s.id, s));
     const canonical = id => identities.get(id)?.id || id;
 
-    // Backend exposes the latest saved checklist; deduplicate defensively by meeting/student.
+    // Backend exposes the latest saved checklist; deduplicate defensively by meeting/session/student.
     const unique = new Map();
-    (data.studentRecords || []).filter(within).forEach(r => unique.set([r.classId, r.date, r.studentId].join('|'), r));
+    (data.studentRecords || []).filter(within).forEach(r => unique.set([r.classId, r.date, r.sessionKey || '', r.studentId].join('|'), r));
     const records = [...unique.values()];
     const ids = new Set(records.map(r => canonical(r.studentId)));
     (data.enrollments || []).filter(e => groups.has(e.classId) &&
@@ -80,6 +80,7 @@ export const TeachingAnalysis = (() => {
       return {
         id,
         name: identity?.name || history.find(r => r.studentName)?.studentName || "Unknown student · " + id,
+        primaryClassId,
         archived: Boolean(identity?.archived),
         records: history,
         ...summarize(history),

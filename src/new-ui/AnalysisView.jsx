@@ -1,11 +1,15 @@
 import React, {useMemo, useState} from 'react';
 import {TeachingAnalysis} from '../analysis-model.js';
+import {buildAnalysisRecordsCsv, buildAnalysisSummaryCsv, downloadCsv} from '../csv-export.js';
+import {createStudentProgressPdf, downloadPdfBytes, loadBrowserPdfAssets} from '../pdf-export.js';
+import {recordStep} from '../crash-log.js';
 import {
   AreaChart,
   Avatar,
   Badge,
   Button,
   Card,
+  Checkbox,
   Chip,
   EmptyState,
   Input,
@@ -16,20 +20,26 @@ import {
   StatCard,
   SvgIcon,
   Table,
+  useToast,
 } from '../design-system/index.js';
 import {accentFor, addDays, todayIso} from './useWorkspace.js';
 
 export function AnalysisView({data, searchQuery}) {
+  const toast = useToast();
   const activeClasses = useMemo(
     () => (data.classes || []).filter((c) => c.active).sort((a, b) => a.name.localeCompare(b.name)),
     [data.classes],
   );
+  const classById = useMemo(() => new Map((data.classes || []).map((c) => [c.id, c])), [data.classes]);
+  const studentById = useMemo(() => new Map([...(data.archivedStudents || []), ...(data.students || [])].map((s) => [s.id, s])), [data.students, data.archivedStudents]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [startDate, setStartDate] = useState(() => addDays(todayIso(), -60));
   const [endDate, setEndDate] = useState(() => todayIso());
   const [term, setTerm] = useState(() => Number(data.gradingSettings?.currentTerm || 1));
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [detailStudent, setDetailStudent] = useState(null);
+  const [includeNotesInPdf, setIncludeNotesInPdf] = useState(true);
+  const [exportingPdfId, setExportingPdfId] = useState('');
 
   const effectiveClassIds = selectedIds.length ? selectedIds : activeClasses.map((c) => c.id);
 
@@ -72,6 +82,66 @@ export function AnalysisView({data, searchQuery}) {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const handleExportSummaryCsv = () => {
+    const csv = buildAnalysisSummaryCsv({students, classById, term});
+    downloadCsv(csv, `analysis-summary-${startDate}_to_${endDate}.csv`);
+    recordStep('export', {target: 'analysis-summary-csv'});
+    toast({title: 'CSV exported', message: `Exported ${students.length} student summaries.`, tone: 'success'});
+  };
+
+  const handleExportRecordsCsv = () => {
+    const csv = buildAnalysisRecordsCsv({records: report.records || [], classById, studentById});
+    downloadCsv(csv, `analysis-records-${startDate}_to_${endDate}.csv`);
+    recordStep('export', {target: 'analysis-records-csv'});
+    toast({title: 'CSV exported', message: `Exported ${(report.records || []).length} attendance records.`, tone: 'success'});
+  };
+
+  const handleExportStudentPdf = async (stu) => {
+    if (!stu) return;
+    setExportingPdfId(stu.id);
+    try {
+      const assets = await loadBrowserPdfAssets();
+      const cls = classById.get(stu.primaryClassId) || null;
+      const gs = data.gradingSettings || {};
+      const classAssessments = (data.assessments || []).filter(
+        (a) => a.classId === stu.primaryClassId && Number(a.term) === Number(term) && a.active !== false,
+      );
+      const tf = (data.termFormative || []).find(
+        (x) => x.classId === stu.primaryClassId && Number(x.term) === Number(term),
+      );
+      const bytes = await createStudentProgressPdf({
+        student: stu,
+        className: cls?.name || stu.primaryClassId || 'Class',
+        subject: cls?.subject || '',
+        term,
+        startDate,
+        endDate,
+        generatedDate: todayIso(),
+        includeNotes: includeNotesInPdf,
+        records: stu.records || [],
+        assessments: classAssessments,
+        formativeScore: tf?.scores?.[stu.id],
+        quarter: stu.quarter,
+        skills: stu.skills || [],
+        settings: {
+          school: gs.schoolName || 'Teaching Desk',
+          year: gs.academicYear || '2026-2027',
+          teacher: gs.teacherName || 'Teacher',
+          foMax: gs.foMax ?? 10,
+          totalMax: 100,
+        },
+      }, assets);
+      const safeName = String(stu.name || 'student').replace(/[^A-Za-z0-9_-]+/g, '_');
+      downloadPdfBytes(bytes, `Progress-Report-${safeName}-Term${term}.pdf`);
+      recordStep('export', {target: 'student-progress-pdf'});
+      toast({title: 'Report ready', message: `Downloaded parent/student PDF for ${stu.name}.`, tone: 'success'});
+    } catch (e) {
+      toast({title: 'PDF export failed', message: e?.message || 'Could not generate report.', tone: 'danger'});
+    } finally {
+      setExportingPdfId('');
+    }
+  };
+
   return (
     <div className="nu-stack">
       <div className="nu-row nu-row--between">
@@ -93,6 +163,12 @@ export function AnalysisView({data, searchQuery}) {
           <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} style={{width: 155}} aria-label="End date" />
           <Button variant={onlyFlagged ? 'danger' : 'secondary'} onClick={() => setOnlyFlagged((v) => !v)}>
             {onlyFlagged ? 'Showing flagged only' : `Flagged (${flaggedCount})`}
+          </Button>
+          <Button variant="outline" icon="download" onClick={handleExportSummaryCsv} disabled={!students.length}>
+            Summary CSV
+          </Button>
+          <Button variant="ghost" icon="download" onClick={handleExportRecordsCsv} disabled={!(report.records || []).length}>
+            Records CSV
           </Button>
         </div>
       </div>
@@ -277,7 +353,12 @@ export function AnalysisView({data, searchQuery}) {
                 header: '',
                 numeric: true,
                 render: (s) => (
-                  <Button size="sm" variant="ghost" onClick={() => setDetailStudent(s)}>History</Button>
+                  <div className="nu-row" style={{justifyContent: 'flex-end', gap: 6}}>
+                    <Button size="sm" variant="outline" loading={exportingPdfId === s.id} onClick={() => handleExportStudentPdf(s)}>
+                      Parent PDF
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setDetailStudent(s)}>History</Button>
+                  </div>
                 ),
               },
             ]}
@@ -294,7 +375,26 @@ export function AnalysisView({data, searchQuery}) {
         onClose={() => setDetailStudent(null)}
         title={detailStudent?.name || 'Student History'}
         subtitle={detailStudent ? `${detailStudent.attendance != null ? `${Math.round(detailStudent.attendance)}% attendance` : 'No rate'} · ${detailStudent.points} points` : ''}
-        footer={<Button onClick={() => setDetailStudent(null)}>Close</Button>}
+        footer={
+          <div className="nu-row nu-row--between" style={{width: '100%', flexWrap: 'wrap', gap: 8}}>
+            <Checkbox
+              checked={includeNotesInPdf}
+              onChange={(e) => setIncludeNotesInPdf(e.target.checked)}
+              label="Include teacher notes in PDF"
+            />
+            <div className="nu-row" style={{gap: 8}}>
+              <Button
+                variant="secondary"
+                icon="download"
+                loading={exportingPdfId === detailStudent?.id}
+                onClick={() => handleExportStudentPdf(detailStudent)}
+              >
+                Parent / Student Report (PDF)
+              </Button>
+              <Button onClick={() => setDetailStudent(null)}>Close</Button>
+            </div>
+          </div>
+        }
       >
         {detailStudent?.records?.length ? (
           <ScrollArea maxHeight={340}>

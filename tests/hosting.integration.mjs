@@ -27,5 +27,8 @@ test('built production server serves dashboard, health and authenticated API wit
     const schoolReq=(origin)=>fetch(base+'/api/school/me',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:'{}'});
     assert.equal((await schoolReq('https://dashboard.example')).status,401);
     assert.equal((await schoolReq('https://untrusted.example')).status,403);
+    const errReq=(origin,body)=>fetch(base+'/api/client-errors',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify(body)});
+    assert.equal((await errReq('https://dashboard.example',{page:'main',kind:'runtime',name:'Error',message:'Smoke test crash'})).status,202);
+    assert.equal((await errReq('https://untrusted.example',{page:'main',kind:'runtime',name:'Error',message:'Blocked'})).status,403);
   }finally{child.kill('SIGTERM');await exited;}
 });

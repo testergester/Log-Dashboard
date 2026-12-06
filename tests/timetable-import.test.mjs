@@ -24,7 +24,7 @@ test('batch import rejects conflicts without changing any existing record',()=>{
   assert.throws(()=>mutation({},'importTimetable',{classes:[{...classes[0],id:'8E'}]},ctx),/only add/);
   assert.throws(()=>mutation({},'importTimetable',{classes:[]},ctx),/1–100/);
   assert.throws(()=>mutation({},'importTimetable',{classes:[{...classes[0],subject:''}]},ctx),/subject/);
-  assert.throws(()=>mutation({},'importTimetable',{classes:[{...classes[0],meetings:[{weekday:1,start:'09:00',end:'09:45',room:''}]}]},ctx),/once/);
+  assert.throws(()=>mutation({},'importTimetable',{classes:[{...classes[0],meetings:[{weekday:1,start:'08:15',end:'09:00',room:''}]}]},ctx),/overlap/);
 });
 async function apiTest(run,options={}){
   let calls=[];

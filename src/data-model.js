@@ -1,9 +1,19 @@
 // Pure domain operations. Firebase transport and UI stay outside this module.
 import {studentIdentity} from './student-import-model.js';
 import {DEFAULT_GRADING_POLICY, DEFAULT_BELL_SCHEDULE, normalizePolicy, normalizeBellSchedule, isNumericScore} from './grading-rules.js';
-export const SECTIONS = ['timetable','students','classStudents','lessonLogs','attendanceChecklists','archivedStudents','archivedLessonLogs','gradingSettings','assessments','termFormative','archivedAssessments'];
+export const SECTIONS = ['timetable','students','classStudents','lessonLogs','attendanceChecklists','archivedStudents','archivedLessonLogs','gradingSettings','assessments','termFormative','archivedAssessments','auditLog'];
 export const key = id => 'k' + Array.from(new TextEncoder().encode(String(id)), b => b.toString(16).padStart(2,'0')).join('');
-export const meetingKey = (classId,date) => key(classId) + '_' + date;
+export const normalizeSessionKey = raw => {
+  if (raw === null || raw === undefined || raw === '' || raw === '1') return '';
+  const s = String(raw).trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!s || s === '1') return '';
+  if (s.length > 12) fail('Invalid session key.');
+  return s;
+};
+export const meetingKey = (classId, date, sessionKey = '') => {
+  const sk = normalizeSessionKey(sessionKey);
+  return key(classId) + '_' + date + (sk ? '_' + sk : '');
+};
 export const termKey = (classId,academicYear,term) => `${key(classId)}_${String(academicYear).replace(/[^0-9-]/g,'')}_t${Number(term)}`;
 const values = value => Object.values(value || {});
 const fail = message => { throw new Error(message); };
@@ -74,7 +84,7 @@ function unpackAssessment(a) {
   return { ...a, parts, marks };
 }
 export function dashboardData(db={}) {
-  const checklists=values(db.attendanceChecklists).map(c=>({...c,date:c.lessonDate,records:values(c.records),recordCount:values(c.records).length,storage:'firebase-v1'}));
+  const checklists=values(db.attendanceChecklists).map(c=>({...c,date:c.lessonDate,sessionKey:c.sessionKey||'',records:values(c.records),recordCount:values(c.records).length,storage:'firebase-v1'}));
   const rawSettings = db.gradingSettings?.current || null;
   const bell = normalizeBellSchedule(rawSettings || DEFAULT_BELL_SCHEDULE);
   const gradingSettings = {
@@ -94,14 +104,49 @@ export function dashboardData(db={}) {
     ...tf,
     scores: Object.fromEntries(values(tf.records).filter(r => r?.studentId && typeof r.score === 'number').map(r => [r.studentId, r.score])),
   }));
-  return {classes:values(db.timetable),students:values(db.students),enrollments:values(db.classStudents),logs:values(db.lessonLogs),archivedStudents:values(db.archivedStudents),archivedLogs:values(db.archivedLessonLogs),
-    checklists,studentRecords:checklists.flatMap(c=>c.records.map(r=>({...r,classId:c.classId,date:c.date,updatedAt:c.updatedAt}))),
-    gradingSettings,assessments,archivedAssessments,termFormative,
-    timezone:'Asia/Tashkent',meetingScheduleVersion:1,studentArchiveVersion:1,extendedAttendanceVersion:1,lessonDetailsVersion:1,gradingVersion:1};
+  const logs = values(db.lessonLogs).map(l => ({ ...l, sessionKey: l.sessionKey || '' }));
+  const archivedLogs = values(db.archivedLessonLogs).map(l => ({ ...l, sessionKey: l.sessionKey || '' }));
+  const auditLog = values(db.auditLog).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  return {classes:values(db.timetable),students:values(db.students),enrollments:values(db.classStudents),logs,archivedStudents:values(db.archivedStudents),archivedLogs,
+    checklists,studentRecords:checklists.flatMap(c=>c.records.map(r=>({...r,classId:c.classId,date:c.date,sessionKey:c.sessionKey||'',updatedAt:c.updatedAt}))),
+    gradingSettings,assessments,archivedAssessments,termFormative,auditLog,
+    timezone:'Asia/Tashkent',meetingScheduleVersion:2,studentArchiveVersion:1,extendedAttendanceVersion:1,lessonDetailsVersion:1,gradingVersion:1};
 }
 export function mutation(db,action,f,ctx) {
   const {uuid,today,timestamp}=ctx, changes={};
+  const actor = {
+    uid: String(ctx.actor?.uid || 'local').slice(0, 128),
+    name: String(ctx.actor?.name || ctx.actor?.email || 'Teacher').trim().slice(0, 120) || 'Teacher',
+  };
   const put=(section,id,value)=>{changes[section+'/'+id]=value;return value;};
+  const appendAudit = ({ action: auditAction, entity, targetId, classId = '', summary, diff = '' }) => {
+    const id = uuid();
+    const safeSummary = String(summary || auditAction).replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 300) || auditAction;
+    const safeDiff = String(diff || '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 2000);
+    return put('auditLog', id, {
+      id,
+      actorUid: actor.uid,
+      actorName: actor.name,
+      action: String(auditAction).slice(0, 60),
+      entity: String(entity).slice(0, 40),
+      targetId: String(targetId || '').slice(0, 200),
+      ...(classId ? { classId: String(classId).slice(0, 80) } : {}),
+      summary: safeSummary,
+      ...(safeDiff ? { diff: safeDiff } : {}),
+      createdAt: timestamp,
+    });
+  };
+  const slotForDate = (c, date, sessionKey = '') => {
+    const day = (new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7 + 1;
+    const daySlots = values(c.meetings).filter(m => Number(m.weekday) === day).sort((a, b) => String(a.start).localeCompare(String(b.start)));
+    if (!daySlots.length) return c;
+    if (!sessionKey) return daySlots[0];
+    const byTime = daySlots.find(m => String(m.start || '').replace(':', '') === sessionKey);
+    if (byTime) return byTime;
+    const idx = Number(sessionKey);
+    if (Number.isInteger(idx) && idx >= 1 && idx <= daySlots.length) return daySlots[idx - 1];
+    return daySlots[0];
+  };
   const stamp=old=>({revision:(old?.revision || 0)+1,updatedAt:timestamp});
   const getClass=id=>must(db.timetable?.[key(id)],'Class no longer exists. Refresh your records.');
   const enrollment=(classId,studentId,active)=>{
@@ -138,17 +183,30 @@ export function mutation(db,action,f,ctx) {
     const old=db.timetable?.[key(id)];
     if(i.id ? !old || !old.active : Boolean(old)) fail('Class ID is unavailable.');
     const rows=[{weekday:i.weekday,start:i.start,end:i.end,room:i.room},...(i.meetings || [])];
-    if(rows.length>7) fail('Choose each weekday only once.');
-    const meetings=Object.fromEntries(rows.map(m=>{
+    if(rows.length>28) fail('A class can have at most 28 weekly meetings.');
+    const normalizedRows=rows.map(m=>{
       const day=Number(m.weekday); if(!Number.isInteger(day)||day<1||day>7) fail('Invalid weekday.');
       const start=time(m.start),end=time(m.end); if(start>=end) fail('End time must be after start time.');
-      return [day,{weekday:day,start,end,room:text(m.room,'room',120,false)}];
-    }));
-    if(values(meetings).length!==rows.length) fail((i.name||id)+': choose each weekday only once.');
+      return {weekday:day,start,end,room:text(m.room,'room',120,false)};
+    }).sort((a,b)=>a.weekday-b.weekday||a.start.localeCompare(b.start));
+    for(let a=0;a<normalizedRows.length;a++){
+      for(let b=a+1;b<normalizedRows.length;b++){
+        if(normalizedRows[a].weekday===normalizedRows[b].weekday&&normalizedRows[a].start<normalizedRows[b].end&&normalizedRows[a].end>normalizedRows[b].start){
+          fail((i.name||id)+': two meetings on the same weekday cannot overlap.');
+        }
+      }
+    }
+    const meetings={};
+    const daySeen=new Set();
+    for(const m of normalizedRows){
+      const slotKey=daySeen.has(m.weekday)?`${m.weekday}_${m.start.replace(':','')}`:String(m.weekday);
+      daySeen.add(m.weekday);
+      meetings[slotKey]=m;
+    }
     for(const c of values(db.timetable).filter(c=>c.id!==id&&c.active&&c.scheduled!==false))
       for(const m of values(meetings)) for(const other of values(c.meetings))
         if(m.weekday===other.weekday&&m.start<other.end&&m.end>other.start) fail('A meeting overlaps with '+c.name+'.');
-    const first=meetings[Number(i.weekday)];
+    const first=meetings[String(Number(i.weekday))] || normalizedRows[0];
     const activityType=['regular','eca','master_class','fakultativ'].includes(i.activityType)?i.activityType:(old?.activityType||'regular');
     const subgroup=i.subgroup===1||i.subgroup===2?i.subgroup:(i.subgroup===null?null:(old?.subgroup||null));
     const color=i.color!==undefined?normalizeClassColorField(i.color):(old?.color||null);
@@ -270,7 +328,8 @@ export function mutation(db,action,f,ctx) {
         if(seen.has(matchKey))continue;
       }
       const subjectGroups=normalizeSubjectGroups(item.subjectGroups);
-      const out=mutation(staged,'saveStudent',{student:{name,...(sourceName?{sourceName}:{}),...(subjectGroups?{subjectGroups}:{}),classId:c.id}},ctx);
+      const joinedOn=item.joinedOn||f.joinedOn?dateValue(item.joinedOn||f.joinedOn):today;
+      const out=mutation(staged,'saveStudent',{student:{name,...(sourceName?{sourceName}:{}),...(subjectGroups?{subjectGroups}:{}),classId:c.id,joinedOn}},ctx);
       Object.assign(changes,out.changes);
       for(const [path,value]of Object.entries(out.changes)){const [section,id]=path.split('/');staged[section][id]=value;}
       seen.add(matchKey);
@@ -323,7 +382,8 @@ export function mutation(db,action,f,ctx) {
       } else {
         if(seen.has(matchKey)){skipped++;continue;}
       }
-      const out=mutation(staged,'saveStudent',{student:{name,sourceName,...(subjectGroups?{subjectGroups}:{}),classId:targetClass.id}},ctx);
+      const joinedOn=item.joinedOn||f.joinedOn?dateValue(item.joinedOn||f.joinedOn):today;
+      const out=mutation(staged,'saveStudent',{student:{name,sourceName,...(subjectGroups?{subjectGroups}:{}),classId:targetClass.id,joinedOn}},ctx);
       Object.assign(changes,out.changes);
       for(const [path,value]of Object.entries(out.changes)){const [section,id]=path.split('/');staged[section][id]=value;}
       seen.add(matchKey);
@@ -342,26 +402,83 @@ export function mutation(db,action,f,ctx) {
     const resolvedSubjectGroups=i.subjectGroups!==undefined
       ? normalizeSubjectGroups(i.subjectGroups)
       : normalizeSubjectGroups(old?.subjectGroups);
-    const student=put('students',key(id),{id,name:text(i.name,'student name',150),...(resolvedSourceName?{sourceName:resolvedSourceName}:{}),...(resolvedSubjectGroups?{subjectGroups:resolvedSubjectGroups}:{}),officialGroupId:group,classKey:key(group),...stamp(old)});
+    const student=put('students',key(id),{id,name:text(i.name,'student name',150),...(resolvedSourceName?{sourceName:resolvedSourceName}:{}),...(resolvedSubjectGroups?{subjectGroups:resolvedSubjectGroups}:{}),...(old?.previousGroupId?{previousGroupId:old.previousGroupId}:{}),...(old?.transferredOn?{transferredOn:old.transferredOn}:{}),officialGroupId:group,classKey:key(group),...stamp(old)});
     let e=null;
-    if(!old){ const eid=uuid();e=put('classStudents',eid,{id:eid,classId:group,classKey:key(group),studentId:id,studentKey:key(id),joinedOn:today,leftOn:'',active:true,...stamp(null)}); }
+    if(!old){
+      const joinedOn=i.joinedOn?dateValue(i.joinedOn):today;
+      const eid=uuid();
+      e=put('classStudents',eid,{id:eid,classId:group,classKey:key(group),studentId:id,studentKey:key(id),joinedOn,leftOn:'',active:true,...stamp(null)});
+    }
     result={student,enrollment:e};
+  } else if(action==='transferStudent') {
+    const sk=key(text(f.studentId,'student ID',200));
+    const s=must(db.students?.[sk],'Student no longer exists.');
+    const toClass=getClass(text(f.toClassId,'destination class',80));
+    if(!toClass.active) fail('Choose an active destination class.');
+    if(toClass.id===s.officialGroupId) fail('Student is already in that class.');
+    const effectiveDate=f.effectiveDate?dateValue(f.effectiveDate):today;
+    const activeEnrollments=values(db.classStudents).filter(e=>e.studentId===s.id&&e.active);
+    for(const e of activeEnrollments){
+      if(e.joinedOn && effectiveDate<e.joinedOn) fail(`Transfer date cannot be earlier than current enrollment start (${e.joinedOn}).`);
+      put('classStudents',e.id,{...e,active:false,leftOn:effectiveDate,...stamp(e)});
+    }
+    const fromClass=db.timetable?.[key(s.officialGroupId)];
+    const updatedStudent=put('students',sk,{...s,officialGroupId:toClass.id,classKey:key(toClass.id),previousGroupId:s.officialGroupId,transferredOn:effectiveDate,...stamp(s)});
+    const newEid=uuid();
+    const newEnrollment=put('classStudents',newEid,{id:newEid,classId:toClass.id,classKey:key(toClass.id),studentId:s.id,studentKey:sk,joinedOn:effectiveDate,leftOn:'',active:true,...stamp(null)});
+    appendAudit({
+      action:'student.transfer',
+      entity:'student',
+      targetId:s.id,
+      classId:toClass.id,
+      summary:`Moved ${s.name} from ${fromClass?.name||s.officialGroupId} to ${toClass.name} (effective ${effectiveDate})`,
+      diff:`${s.officialGroupId} -> ${toClass.id} on ${effectiveDate}`,
+    });
+    result={student:updatedStudent,enrollment:newEnrollment};
+  } else if(action==='updateEnrollmentDate') {
+    const joinedOn=dateValue(f.joinedOn);
+    let old=f.enrollmentId?db.classStudents?.[f.enrollmentId]:null;
+    if(!old&&f.studentId){
+      const cid=f.classId||db.students?.[key(f.studentId)]?.officialGroupId;
+      old=values(db.classStudents).find(e=>e.studentId===f.studentId&&e.classId===cid&&e.active)||
+        values(db.classStudents).filter(e=>e.studentId===f.studentId&&e.classId===cid).sort((a,b)=>String(b.joinedOn).localeCompare(String(a.joinedOn)))[0];
+    }
+    old=must(old,'Enrollment record not found.');
+    if(old.leftOn && joinedOn>old.leftOn) fail(`Enrollment start date cannot be after leaving date (${old.leftOn}).`);
+    const next=put('classStudents',old.id,{...old,joinedOn,...stamp(old)});
+    const stu=db.students?.[key(old.studentId)]||db.archivedStudents?.[key(old.studentId)];
+    appendAudit({
+      action:'enrollment.update',
+      entity:'student',
+      targetId:old.studentId,
+      classId:old.classId,
+      summary:`Updated enrollment start for ${stu?.name||old.studentId}: ${old.joinedOn} → ${joinedOn}`,
+      diff:`joinedOn: ${old.joinedOn} -> ${joinedOn}`,
+    });
+    result=next;
   } else if(action==='setEnrollment') result=enrollment(f.classId,f.studentId,f.active===true);
   else if(action==='saveLog'||action==='editLog') {
-    const i=f.log || {},date=dateValue(i.date),c=getClass(i.classId),id=meetingKey(c.id,date),old=db.lessonLogs?.[id];
+    const i=f.log || {},date=dateValue(i.date),c=getClass(i.classId),sessionKey=normalizeSessionKey(i.sessionKey),id=meetingKey(c.id,date,sessionKey),old=db.lessonLogs?.[id];
     if(!old&&!c.active) fail('Cannot create a record for an archived class.');
     if(action==='editLog'&&!old) fail('Lesson no longer exists.');
-    const day=(new Date(date+'T12:00:00Z').getUTCDay()+6)%7+1;
-    const m=c.meetings?.[day] || c;
+    const m=slotForDate(c,date,sessionKey);
     const info=action==='editLog'?{className:text(i.className,'class name'),subject:text(i.subject,'subject'),start:time(i.start),end:time(i.end),room:text(i.room,'room',120,false)}:
-      old?{className:old.className,subject:old.subject,start:old.start,end:old.end,room:old.room}:{className:c.name,subject:c.subject,start:m.start,end:m.end,room:m.room};
+      old?{className:old.className,subject:old.subject,start:old.start,end:old.end,room:old.room}:{className:c.name,subject:c.subject,start:i.start?time(i.start):m.start,end:i.end?time(i.end):m.end,room:i.room!==undefined?text(i.room,'room',120,false):m.room};
     if(info.start>=info.end) fail('End time must be after start time.');
     const rating=i.rating==null||i.rating===''?0:Number(i.rating);
     if(!Number.isInteger(rating)||rating<0||rating>5) fail('Invalid class rating.');
-    result=put('lessonLogs',id,{classId:c.id,classKey:key(c.id),date,...info,notes:text(i.notes,'notes',5000,false),rating,
+    result=put('lessonLogs',id,{classId:c.id,classKey:key(c.id),date,...(sessionKey?{sessionKey}:{}),...info,notes:text(i.notes,'notes',5000,false),rating,
       lessonType:text(i.lessonType||'Lesson','lesson type',60),lessonStatus:text(i.lessonStatus||'Done','lesson status',40),unit:text(i.unit??old?.unit,'unit',120,false),lessonTitle:text(i.lessonTitle??old?.lessonTitle,'lesson title',200,false),nextClassNotes:text(i.nextClassNotes??old?.nextClassNotes,'next class notes',2000,false),...stamp(old)});
+    appendAudit({
+      action:old?'lesson.update':'lesson.create',
+      entity:'lesson',
+      targetId:id,
+      classId:c.id,
+      summary:`${old?'Updated':'Saved'} lesson for ${c.name} on ${date}${sessionKey?` (session ${sessionKey})`:''} · ${result.lessonStatus}`,
+      diff:old?`status: ${old.lessonStatus}->${result.lessonStatus}, rating: ${old.rating}->${result.rating}`:`status: ${result.lessonStatus}, type: ${result.lessonType}`,
+    });
   } else if(action==='saveChecklist') {
-    const i=f.checklist || {},date=dateValue(i.date),c=getClass(i.classId),id=meetingKey(c.id,date),old=db.attendanceChecklists?.[id];
+    const i=f.checklist || {},date=dateValue(i.date),c=getClass(i.classId),sessionKey=normalizeSessionKey(i.sessionKey),id=meetingKey(c.id,date,sessionKey),old=db.attendanceChecklists?.[id];
     if(String(i.revision||'')!==String(old?.revision||'')) fail('Checklist changed on another device. Refresh before saving.');
     if(!Array.isArray(i.records)||i.records.length>100||(!i.records.length&&!old)) fail('A checklist needs 1–100 students.');
     if(!c.active&&!old) fail('Cannot create attendance for an archived class.');
@@ -383,9 +500,26 @@ export function mutation(db,action,f,ctx) {
       if(hasSubgroupStudents&&!subgroupMatch(db.students[key(e.studentId)],classSubgroup))return false;
       return !records[key(e.studentId)];
     })) fail('The roster changed. Refresh before saving.');
-    const day=(new Date(date+'T12:00:00Z').getUTCDay()+6)%7+1,m=c.meetings?.[day]||c;
-    const payload=put('attendanceChecklists',id,{schemaVersion:1,classId:c.id,classKey:key(c.id),lessonDate:date,date,records,...stamp(old),classInfo:old?.classInfo||{id:c.id,name:c.name,subject:c.subject,start:m.start,end:m.end,room:m.room}});
-    result={classId:c.id,date,revision:payload.revision,updatedAt:payload.updatedAt,recordCount:i.records.length,storage:'firebase-v1',checklist:{...payload,records:values(records)}};
+    const m=slotForDate(c,date,sessionKey);
+    const payload=put('attendanceChecklists',id,{schemaVersion:1,classId:c.id,classKey:key(c.id),lessonDate:date,date,...(sessionKey?{sessionKey}:{}),records,...stamp(old),classInfo:old?.classInfo||{id:c.id,name:c.name,subject:c.subject,start:m.start,end:m.end,room:m.room}});
+    const changedItems=[];
+    for(const [sk,rec] of Object.entries(records)){
+      const prev=old?.records?.[sk];
+      if(!prev){
+        if(rec.attendance!=='present'||rec.participation!==0) changedItems.push(`${rec.studentName}: ${rec.attendance}${rec.participation?` (${rec.participation>0?'+':''}${rec.participation})`:''}`);
+      } else if(prev.attendance!==rec.attendance||prev.participation!==rec.participation||prev.note!==rec.note){
+        changedItems.push(`${rec.studentName}: ${prev.attendance}(${prev.participation})->${rec.attendance}(${rec.participation})`);
+      }
+    }
+    appendAudit({
+      action:old?'attendance.update':'attendance.create',
+      entity:'attendance',
+      targetId:id,
+      classId:c.id,
+      summary:`${old?'Updated':'Saved'} attendance for ${c.name} on ${date}${sessionKey?` (session ${sessionKey})`:''} (${i.records.length} students${changedItems.length?`, ${changedItems.length} notable`:''})`,
+      diff:changedItems.slice(0,25).join('; '),
+    });
+    result={classId:c.id,date,sessionKey,revision:payload.revision,updatedAt:payload.updatedAt,recordCount:i.records.length,storage:'firebase-v1',checklist:{...payload,records:values(records)}};
   } else if(action==='archiveStudent') {
     const sk=key(f.studentId),s=must(db.students?.[sk],'Student no longer exists.');
     if(db.archivedStudents?.[sk]) fail('Student is already archived.');
@@ -400,7 +534,8 @@ export function mutation(db,action,f,ctx) {
     const c=getClass(s.officialGroupId);if(!c.active) fail('Restore the official class first.');
     const {groups,ids,removedOn,...profile}=s;
     put('students',sk,{...profile,...stamp(s)});put('archivedStudents',sk,null);
-    const eid=uuid();put('classStudents',eid,{id:eid,classId:c.id,classKey:key(c.id),studentId:s.id,studentKey:sk,joinedOn:today,leftOn:'',active:true,...stamp(null)});
+    const joinedOn=f.joinedOn?dateValue(f.joinedOn):today;
+    const eid=uuid();put('classStudents',eid,{id:eid,classId:c.id,classKey:key(c.id),studentId:s.id,studentKey:sk,joinedOn,leftOn:'',active:true,...stamp(null)});
     result='reload';
   } else if(action==='deleteStudent') {
     const sk=key(f.studentId),s=must(db.archivedStudents?.[sk],'Archived student no longer exists.');
@@ -425,16 +560,20 @@ export function mutation(db,action,f,ctx) {
     if(!deleted) fail('No archived students found to delete.');
     result='reload';
   } else if(action==='archiveLog') {
-    const id=meetingKey(f.classId,dateValue(f.date)),old=must(db.lessonLogs?.[id],'Lesson no longer exists.');
+    const sessionKey=normalizeSessionKey(f.sessionKey),id=meetingKey(f.classId,dateValue(f.date),sessionKey),old=must(db.lessonLogs?.[id],'Lesson no longer exists.');
     if(db.archivedLessonLogs?.[id]) fail('A record for this date is already archived.');
-    put('archivedLessonLogs',id,{...old,archiveReason:text(f.reason,'archive reason',1000),archivedAt:timestamp,...stamp(old)});put('lessonLogs',id,null);result='reload';
+    put('archivedLessonLogs',id,{...old,archiveReason:text(f.reason,'archive reason',1000),archivedAt:timestamp,...stamp(old)});put('lessonLogs',id,null);
+    appendAudit({action:'lesson.archive',entity:'lesson',targetId:id,classId:old.classId,summary:`Archived lesson for ${old.className} on ${old.date}`,diff:String(f.reason||'').slice(0,200)});
+    result='reload';
   } else if(action==='restoreLog') {
-    const id=meetingKey(f.classId,dateValue(f.date)),old=must(db.archivedLessonLogs?.[id],'Archive no longer exists.');
+    const sessionKey=normalizeSessionKey(f.sessionKey),id=meetingKey(f.classId,dateValue(f.date),sessionKey),old=must(db.archivedLessonLogs?.[id],'Archive no longer exists.');
     if(db.lessonLogs?.[id]) fail('A lesson already exists on this date.');
     const {archiveReason,archivedAt,...log}=old;
-    put('lessonLogs',id,{...log,...stamp(old)});put('archivedLessonLogs',id,null);result='reload';
+    put('lessonLogs',id,{...log,...stamp(old)});put('archivedLessonLogs',id,null);
+    appendAudit({action:'lesson.restore',entity:'lesson',targetId:id,classId:old.classId,summary:`Restored lesson for ${old.className} on ${old.date}`});
+    result='reload';
   } else if(action==='deleteLog') {
-    const id=meetingKey(f.classId,dateValue(f.date));
+    const id=meetingKey(f.classId,dateValue(f.date),f.sessionKey);
     must(db.archivedLessonLogs?.[id],'Archived lesson no longer exists.');
     put('archivedLessonLogs',id,null);
     result='reload';
@@ -444,7 +583,7 @@ export function mutation(db,action,f,ctx) {
     const seen=new Set();
     let deleted=0;
     for(const item of list){
-      const id=meetingKey(item.classId,dateValue(item.date));
+      const id=meetingKey(item.classId,dateValue(item.date),item.sessionKey);
       if(seen.has(id)) continue;
       seen.add(id);
       if(!db.archivedLessonLogs?.[id]) continue;
@@ -534,6 +673,13 @@ export function mutation(db,action,f,ctx) {
       active: true, ...stamp(old),
     };
     put('assessments', ak, payload);
+    appendAudit({
+      action: old ? 'assessment.update' : 'assessment.create',
+      entity: 'grades',
+      targetId: id,
+      classId: c.id,
+      summary: `${old ? 'Updated' : 'Created'} ${type} "${name}" for ${c.name} (Term ${term})`,
+    });
     result = unpackAssessment(payload);
   } else if(action==='saveAssessmentRow') {
     const id = text(f.assessmentId, 'assessment ID', 128), ak = key(id);
@@ -552,12 +698,23 @@ export function mutation(db,action,f,ctx) {
       if (!isNumericScore(num, Number(parts[idx].max))) fail(`Mark for ${parts[idx].name} must be between 0 and ${parts[idx].max}.`);
       scoresObj[String(idx)] = num;
     });
+    const prevScores = old.marks?.[sk]?.scores || null;
     const nextMarks = { ...(old.marks || {}) };
     if (Object.keys(scoresObj).length) nextMarks[sk] = { studentId: student.id, scores: scoresObj };
     else delete nextMarks[sk];
     const { marks: _drop, ...rest } = old;
     const payload = { ...rest, ...(Object.keys(nextMarks).length ? { marks: nextMarks } : {}), ...stamp(old) };
     put('assessments', ak, payload);
+    const prevSum = prevScores ? Object.values(prevScores).reduce((a, b) => a + Number(b || 0), 0) : null;
+    const nextSum = Object.keys(scoresObj).length ? Object.values(scoresObj).reduce((a, b) => a + Number(b || 0), 0) : null;
+    appendAudit({
+      action: 'grade.mark',
+      entity: 'grades',
+      targetId: `${id}:${student.id}`,
+      classId: old.classId,
+      summary: `Set ${old.name} mark for ${student.name}: ${prevSum ?? '—'} → ${nextSum ?? '—'}`,
+      diff: `prev=${JSON.stringify(prevScores)} next=${JSON.stringify(Object.keys(scoresObj).length ? scoresObj : null)}`,
+    });
     result = { assessment: unpackAssessment(payload), revision: payload.revision, updatedAt: payload.updatedAt };
   } else if(action==='saveFormativeMark') {
     const c = getClass(f.classId);
@@ -573,6 +730,7 @@ export function mutation(db,action,f,ctx) {
     const tk = termKey(c.id, academicYear, term);
     const old = db.termFormative?.[tk] || null;
     if (f.expectedRevision !== undefined && (old?.revision || 0) !== f.expectedRevision) fail('Formative marks changed elsewhere. Refresh before saving.');
+    const prevScore = old?.records?.[sk]?.score ?? null;
     const nextRecords = { ...(old?.records || {}) };
     if (f.score === null || f.score === '' || f.score === undefined) {
       delete nextRecords[sk];
@@ -587,6 +745,15 @@ export function mutation(db,action,f,ctx) {
       ...stamp(old),
     };
     put('termFormative', tk, payload);
+    const nextScore = nextRecords[sk]?.score ?? null;
+    appendAudit({
+      action: 'grade.formative',
+      entity: 'grades',
+      targetId: `${tk}:${student.id}`,
+      classId: c.id,
+      summary: `Set Term ${term} ФО for ${student.name} (${c.name}): ${prevScore ?? '—'} → ${nextScore ?? '—'}`,
+      diff: `fo: ${prevScore ?? 'null'} -> ${nextScore ?? 'null'}`,
+    });
     result = { ...payload, scores: Object.fromEntries(values(nextRecords).map(r => [r.studentId, r.score])) };
   } else if(action==='archiveAssessment') {
     const ak = key(text(f.assessmentId, 'assessment ID', 128));
@@ -594,6 +761,7 @@ export function mutation(db,action,f,ctx) {
     if (db.archivedAssessments?.[ak]) fail('Assessment is already archived.');
     put('archivedAssessments', ak, { ...old, active: false, archiveReason: text(f.reason || 'Archived', 'archive reason', 1000), archivedAt: timestamp, ...stamp(old) });
     put('assessments', ak, null);
+    appendAudit({ action: 'assessment.archive', entity: 'grades', targetId: old.id, classId: old.classId, summary: `Archived assessment "${old.name}"` });
     result = 'reload';
   } else if(action==='restoreAssessment') {
     const ak = key(text(f.assessmentId, 'assessment ID', 128));
@@ -602,12 +770,13 @@ export function mutation(db,action,f,ctx) {
     const { archiveReason, archivedAt, ...assessment } = old;
     put('assessments', ak, { ...assessment, active: true, ...stamp(old) });
     put('archivedAssessments', ak, null);
+    appendAudit({ action: 'assessment.restore', entity: 'grades', targetId: old.id, classId: old.classId, summary: `Restored assessment "${old.name}"` });
     result = 'reload';
   } else fail('Unknown operation.');
   return {changes,result};
 }
 export function viewData(db={}) {
   const data=dashboardData(db);
-  data.classes=data.classes.map(c=>({...c,meetings:values(c.meetings).sort((a,b)=>a.weekday===c.weekday?-1:b.weekday===c.weekday?1:a.weekday-b.weekday)}));
+  data.classes=data.classes.map(c=>({...c,meetings:values(c.meetings).sort((a,b)=>a.weekday-b.weekday||String(a.start||'').localeCompare(String(b.start||'')))}));
   return data;
 }

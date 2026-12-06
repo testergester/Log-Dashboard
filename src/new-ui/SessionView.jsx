@@ -24,7 +24,9 @@ import {
   Textarea,
   useToast,
 } from '../design-system/index.js';
-import {accentFor, classMeetingsOnDate, formatLongDate} from './useWorkspace.js';
+import {accentFor, classMeetingsListOnDate, formatLongDate} from './useWorkspace.js';
+import {clearDraft, loadDraft, saveDraft} from '../draft-store.js';
+import {recordStep} from '../crash-log.js';
 
 function studentMatchesSubgroup(student, subgroup) {
   if (!subgroup) return true;
@@ -117,18 +119,40 @@ function StudentNoteCell({studentName, value, onChange}) {
   );
 }
 
-export function SessionView({data, classId, date, onChangeDate, onBack, onMutate}) {
+export function SessionView({data, draftScope = '', classId, date, sessionKey = '', onChangeDate, onChangeSessionKey, onBack, onMutate}) {
   const toast = useToast();
   const cls = useMemo(() => (data.classes || []).find((c) => c.id === classId), [data.classes, classId]);
   const [showAllStudents, setShowAllStudents] = useState(false);
+  const activeSessionKey = sessionKey || '';
   const existingLog = useMemo(
-    () => (data.logs || []).find((l) => l.classId === classId && l.date === date) || null,
-    [data.logs, classId, date],
+    () => (data.logs || []).find((l) => l.classId === classId && l.date === date && (l.sessionKey || '') === activeSessionKey) || null,
+    [data.logs, classId, date, activeSessionKey],
   );
   const existingChecklist = useMemo(
-    () => (data.checklists || []).find((ch) => ch.classId === classId && ch.date === date) || null,
-    [data.checklists, classId, date],
+    () => (data.checklists || []).find((ch) => ch.classId === classId && ch.date === date && (ch.sessionKey || '') === activeSessionKey) || null,
+    [data.checklists, classId, date, activeSessionKey],
   );
+
+  // All scheduled + recorded sessions for this class on this date
+  const daySessions = useMemo(() => {
+    const map = new Map();
+    for (const slot of classMeetingsListOnDate(cls, date)) {
+      const sk = slot.sessionKey || '';
+      map.set(sk, {sessionKey: sk, label: `${slot.start}–${slot.end}`, slot});
+    }
+    for (const l of (data.logs || []).filter((x) => x.classId === classId && x.date === date)) {
+      const sk = l.sessionKey || '';
+      if (!map.has(sk)) map.set(sk, {sessionKey: sk, label: sk ? `Session ${sk} (${l.start}–${l.end})` : `${l.start}–${l.end}`, slot: l});
+    }
+    for (const ch of (data.checklists || []).filter((x) => x.classId === classId && x.date === date)) {
+      const sk = ch.sessionKey || '';
+      if (!map.has(sk)) map.set(sk, {sessionKey: sk, label: sk ? `Session ${sk}` : 'Primary session', slot: ch.classInfo || null});
+    }
+    if (!map.has(activeSessionKey)) {
+      map.set(activeSessionKey, {sessionKey: activeSessionKey, label: activeSessionKey ? `Extra session ${activeSessionKey}` : 'Session 1', slot: null});
+    }
+    return [...map.values()];
+  }, [cls, classId, date, data.logs, data.checklists, activeSessionKey]);
 
   const classSubgroup = cls?.subgroup === 1 || cls?.subgroup === 2 ? cls.subgroup : null;
   const hasSubgroupRoster = useMemo(() => {
@@ -192,16 +216,89 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiveReason, setArchiveReason] = useState('');
   const [prevIdx, setPrevIdx] = useState(0);
+  const [restoredDraftAt, setRestoredDraftAt] = useState(null);
+  const [draftDirty, setDraftDirty] = useState(false);
+  const hydratingRef = useRef(true);
+
+  const draftTarget = useMemo(() => ({classId, date, sessionKey: activeSessionKey}), [classId, date, activeSessionKey]);
 
   useEffect(() => {
     setPrevIdx(0);
-  }, [classId, date]);
+  }, [classId, date, activeSessionKey]);
+
+  // Hydrate from persistent browser draft if present, otherwise from saved Firebase state
+  useEffect(() => {
+    hydratingRef.current = true;
+    const draft = loadDraft(draftScope, draftTarget);
+    if (draft?.lesson) {
+      setLessonType(draft.lesson.lessonType || 'Lesson');
+      setLessonStatus(draft.lesson.lessonStatus || 'Done');
+      setUnit(draft.lesson.unit || '');
+      setLessonTitle(draft.lesson.lessonTitle || '');
+      setNotes(draft.lesson.notes || '');
+      setNextClassNotes(draft.lesson.nextClassNotes || '');
+      setRating(Number(draft.lesson.rating || 0));
+    } else {
+      setLessonType(existingLog?.lessonType || 'Lesson');
+      setLessonStatus(existingLog?.lessonStatus || 'Done');
+      setUnit(existingLog?.unit || '');
+      setLessonTitle(existingLog?.lessonTitle || '');
+      setNotes(existingLog?.notes || '');
+      setNextClassNotes(existingLog?.nextClassNotes || '');
+      setRating(existingLog?.rating || 0);
+    }
+    if (draft?.checklist?.records?.length) {
+      const draftById = new Map(draft.checklist.records.map((r) => [r.studentId, r]));
+      const merged = initialRows.map((r) => (draftById.has(r.studentId) ? {...r, ...draftById.get(r.studentId)} : r));
+      for (const dr of draft.checklist.records) {
+        if (!merged.some((r) => r.studentId === dr.studentId)) merged.push(dr);
+      }
+      setRows(merged);
+    } else {
+      setRows(initialRows);
+    }
+    if (draft) {
+      setRestoredDraftAt(draft.updatedAt || Date.now());
+      setDraftDirty(true);
+      recordStep('draft-restored', {view: 'session'});
+    } else {
+      setRestoredDraftAt(null);
+      setDraftDirty(false);
+    }
+    queueMicrotask(() => { hydratingRef.current = false; });
+  }, [draftScope, draftTarget, existingLog, initialRows]);
+
+  // Persist unsaved edits to localStorage (debounced + flushed on pagehide)
+  const latestDraftRef = useRef(null);
+  latestDraftRef.current = {
+    lesson: {lessonType, lessonStatus, unit, lessonTitle, notes, nextClassNotes, rating, baseRevision: existingLog?.revision || 0},
+    checklist: {records: rows, baseRevision: existingChecklist?.revision || 0},
+  };
 
   useEffect(() => {
-    setRows(initialRows);
-  }, [initialRows]);
+    if (hydratingRef.current || !draftScope || !draftDirty) return undefined;
+    const t = setTimeout(() => {
+      saveDraft(draftScope, draftTarget, latestDraftRef.current);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [draftScope, draftTarget, draftDirty, lessonType, lessonStatus, unit, lessonTitle, notes, nextClassNotes, rating, rows]);
 
   useEffect(() => {
+    const flush = () => {
+      if (draftScope && draftDirty && latestDraftRef.current) {
+        saveDraft(draftScope, draftTarget, latestDraftRef.current);
+      }
+    };
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, [draftScope, draftTarget, draftDirty]);
+
+  const markDirty = () => { if (!hydratingRef.current) setDraftDirty(true); };
+
+  const discardDraft = () => {
+    clearDraft(draftScope, draftTarget, 'all');
+    setRestoredDraftAt(null);
+    setDraftDirty(false);
     setLessonType(existingLog?.lessonType || 'Lesson');
     setLessonStatus(existingLog?.lessonStatus || 'Done');
     setUnit(existingLog?.unit || '');
@@ -209,7 +306,17 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
     setNotes(existingLog?.notes || '');
     setNextClassNotes(existingLog?.nextClassNotes || '');
     setRating(existingLog?.rating || 0);
-  }, [existingLog, classId, date]);
+    setRows(initialRows);
+    recordStep('draft-cleared', {view: 'session'});
+    toast({title: 'Draft discarded', message: 'Reverted to last saved session state.', tone: 'info'});
+  };
+
+  const addExtraSession = () => {
+    const existingKeys = new Set(daySessions.map((s) => s.sessionKey));
+    let n = 2;
+    while (existingKeys.has(`s${n}`)) n++;
+    onChangeSessionKey?.(`s${n}`);
+  };
 
   const guestOptions = useMemo(() => {
     const presentIds = new Set(rows.map((r) => r.studentId));
@@ -219,8 +326,8 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
   }, [data.students, rows]);
 
   const previousLogs = useMemo(
-    () => (data.logs || []).filter((l) => l.classId === classId && l.date !== date).sort((a, b) => b.date.localeCompare(a.date)),
-    [data.logs, classId, date],
+    () => (data.logs || []).filter((l) => l.classId === classId && !(l.date === date && (l.sessionKey || '') === activeSessionKey)).sort((a, b) => b.date.localeCompare(a.date) || String(b.sessionKey || '').localeCompare(String(a.sessionKey || ''))),
+    [data.logs, classId, date, activeSessionKey],
   );
   const safePrevIdx = Math.min(prevIdx, Math.max(0, previousLogs.length - 1));
   const activePrevLog = previousLogs[safePrevIdx] || null;
@@ -235,9 +342,11 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
     );
   }
 
-  const meeting = classMeetingsOnDate(cls, date);
+  const activeDaySlot = daySessions.find((s) => s.sessionKey === activeSessionKey)?.slot || classMeetingsListOnDate(cls, date)[0] || null;
+  const meeting = activeDaySlot;
 
   const updateRow = (studentId, patch) => {
+    markDirty();
     setRows((list) =>
       list.map((r) => {
         if (r.studentId !== studentId) return r;
@@ -249,6 +358,7 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
   };
 
   const markAll = (mark) => {
+    markDirty();
     setRows((list) =>
       list.map((r) => ({
         ...r,
@@ -261,6 +371,7 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
   const addGuest = () => {
     const s = guestOptions.find((x) => x.id === guestId);
     if (!s) return;
+    markDirty();
     setRows((list) => [...list, {studentId: s.id, name: s.name, attendance: 'present', participation: 0, note: '', guest: true}]);
     setGuestId('');
   };
@@ -269,14 +380,16 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
     setSaving(true);
     try {
       await onMutate('saveLog', {
-        log: {classId, date, lessonType, lessonStatus, unit, lessonTitle, notes, nextClassNotes, rating},
+        log: {classId, date, sessionKey: activeSessionKey, lessonType, lessonStatus, unit, lessonTitle, notes, nextClassNotes, rating},
         expectedRevision: existingLog?.revision || 0,
       });
+      clearDraft(draftScope, draftTarget, 'lesson');
       if (rows.length > 0) {
         await onMutate('saveChecklist', {
           checklist: {
             classId,
             date,
+            sessionKey: activeSessionKey,
             revision: existingChecklist?.revision || '',
             records: rows.map((r) => ({
               studentId: r.studentId,
@@ -286,10 +399,13 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
             })),
           },
         });
+        clearDraft(draftScope, draftTarget, 'checklist');
       }
+      setRestoredDraftAt(null);
+      setDraftDirty(false);
       toast({title: 'Session saved', message: `Lesson and ${rows.length} attendance marks saved.`, tone: 'success'});
     } catch (e) {
-      toast({title: 'Save failed', message: e?.message || 'Could not save session.', tone: 'danger'});
+      toast({title: 'Save failed', message: e?.message || 'Could not save session. Your local draft is preserved.', tone: 'danger'});
     } finally {
       setSaving(false);
     }
@@ -297,7 +413,8 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
 
   const handleArchiveLog = async () => {
     try {
-      await onMutate('archiveLog', {classId, date, reason: archiveReason});
+      await onMutate('archiveLog', {classId, date, sessionKey: activeSessionKey, reason: archiveReason});
+      clearDraft(draftScope, draftTarget, 'lesson');
       setArchiveOpen(false);
       setArchiveReason('');
       toast({title: 'Lesson archived', message: 'You can restore it anytime from Settings.', tone: 'info'});
@@ -326,6 +443,44 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
           <Button icon="check" loading={saving} onClick={saveAll}>Save All</Button>
         </div>
       </div>
+
+      {/* Same-day session switcher & extra session button */}
+      <div className="nu-row" style={{gap: 8, flexWrap: 'wrap'}}>
+        {daySessions.map((sess, idx) => (
+          <Button
+            key={sess.sessionKey || 'primary'}
+            size="sm"
+            variant={sess.sessionKey === activeSessionKey ? 'primary' : 'outline'}
+            onClick={() => onChangeSessionKey?.(sess.sessionKey)}
+          >
+            {daySessions.length > 1 ? `Lesson ${idx + 1}: ${sess.label}` : `Session: ${sess.label}`}
+          </Button>
+        ))}
+        {onChangeSessionKey && (
+          <Button size="sm" variant="ghost" icon="plus" onClick={addExtraSession}>
+            Add another session today
+          </Button>
+        )}
+      </div>
+
+      {restoredDraftAt && (
+        <Alert
+          tone="info"
+          title="Unsaved draft restored"
+          action={<Button size="sm" variant="ghost" onClick={discardDraft}>Discard draft</Button>}
+        >
+          Local changes from {new Date(restoredDraftAt).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})} survived closing the tab. Click <strong>Save All</strong> to sync to Firebase.
+        </Alert>
+      )}
+      {!restoredDraftAt && draftDirty && (
+        <Alert
+          tone="warning"
+          title="Unsaved changes"
+          action={<Button size="sm" variant="ghost" onClick={discardDraft}>Discard</Button>}
+        >
+          Your edits are auto-saved locally in this browser until you click <strong>Save All</strong>.
+        </Alert>
+      )}
 
       <div className="nu-session-grid">
         {/* Attendance Checklist */}
@@ -531,7 +686,7 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
                 <Field label="Type">
                   <Select
                     value={lessonType}
-                    onChange={(e) => setLessonType(e.target.value)}
+                    onChange={(e) => { markDirty(); setLessonType(e.target.value); }}
                     options={[
                       {value: 'Lesson', label: 'Lesson'},
                       {value: 'Quiz', label: 'Quiz'},
@@ -543,7 +698,7 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
                 <Field label="Status">
                   <Select
                     value={lessonStatus}
-                    onChange={(e) => setLessonStatus(e.target.value)}
+                    onChange={(e) => { markDirty(); setLessonStatus(e.target.value); }}
                     options={[
                       {value: 'Done', label: 'Done'},
                       {value: 'Late', label: 'Late'},
@@ -556,23 +711,23 @@ export function SessionView({data, classId, date, onChangeDate, onBack, onMutate
 
               <div className="nu-grid-even">
                 <Field label="Unit" optional>
-                  <Input maxLength={120} value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="e.g. Chapter 3" />
+                  <Input maxLength={120} value={unit} onChange={(e) => { markDirty(); setUnit(e.target.value); }} placeholder="e.g. Chapter 3" />
                 </Field>
                 <Field label="Rating" optional>
-                  <Rating value={rating} onChange={setRating} />
+                  <Rating value={rating} onChange={(v) => { markDirty(); setRating(v); }} />
                 </Field>
               </div>
 
               <Field label="Lesson Title" optional>
-                <Input maxLength={200} value={lessonTitle} onChange={(e) => setLessonTitle(e.target.value)} placeholder="Topic covered today" />
+                <Input maxLength={200} value={lessonTitle} onChange={(e) => { markDirty(); setLessonTitle(e.target.value); }} placeholder="Topic covered today" />
               </Field>
 
               <Field label="Notes" counter={`${notes.length} / 5000`}>
-                <Textarea maxLength={5000} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Key points covered, homework, or student observations…" />
+                <Textarea maxLength={5000} value={notes} onChange={(e) => { markDirty(); setNotes(e.target.value); }} placeholder="Key points covered, homework, or student observations…" />
               </Field>
 
               <Field label="Next-Class Notes" optional counter={`${nextClassNotes.length} / 2000`}>
-                <Textarea maxLength={2000} style={{minHeight: 76}} value={nextClassNotes} onChange={(e) => setNextClassNotes(e.target.value)} placeholder="Prep reminders for next session…" />
+                <Textarea maxLength={2000} style={{minHeight: 76}} value={nextClassNotes} onChange={(e) => { markDirty(); setNextClassNotes(e.target.value); }} placeholder="Prep reminders for next session…" />
               </Field>
             </div>
           </Card>

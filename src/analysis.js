@@ -1,7 +1,11 @@
 import {store, schoolClient, initializeAccess} from './app-access.js';
 import {TeachingAnalysis} from './analysis-model.js';
 import {attachArchives} from './archives.js';
+import {installCrashLog, recordError, recordStep} from './crash-log.js';
+import {buildAnalysisSummaryCsv, downloadCsv} from './csv-export.js';
+import {createStudentProgressPdf, downloadPdfBytes, loadBrowserPdfAssets} from './pdf-export.js';
 "use strict";
+installCrashLog({page: 'analysis', version: '2.0.0'});
 (() => {
   const $ = s => document.querySelector(s);
   let token = '', accountEpoch=0;
@@ -174,7 +178,37 @@ import {attachArchives} from './archives.js';
     const skillsHtml = student.skills?.length
       ? `<h3 class="timeline-title">Skill mastery (Term ${summary.term || 1})</h3><div class="trend-list">${student.skills.map(sk => `<div class="trend-row"><span>${escape(sk.skill)}</span><div class="trend-bar"><span class="${sk.percentage < 60 ? 'is-low' : sk.percentage >= 85 ? 'is-high' : ''}" style="width:${Math.min(100, Math.round(sk.percentage || 0))}%"></span></div><strong>${percent(sk.percentage)}</strong><small>${sk.earned}/${sk.max}</small></div>`).join("")}</div>`
       : '';
-    $("#student-detail-body").innerHTML = `<div class="individual-insight"><strong>From saved records</strong><p>${escape(insight)}</p></div><div class="student-mini-metrics">${metric("Attendance",percent(student.attendance),quantity(student.absent,"absence"))}${metric("Points",student.count ? signed(student.points) : '—',student.positive + " positive · " + student.negative + " noise marks")}${metric("Quarter",student.quarter?.complete ? `Grade ${student.quarter.grade}` : '—',student.quarter?.complete ? `${student.quarter.rounded}/${student.quarter.totalMax || 100}` : (student.quarter?.reason || 'No term marks'))}</div>${skillsHtml}<h3 class="timeline-title">Meeting history</h3>` + (student.records.length ? `<div class="student-timeline">${student.records.map(r=>`<article><div><strong>${dateLabel(r.date)}</strong><span>${escape(groupName(r.classId))} · <span class="attendance-status is-${escape(r.attendance)}">${escape(r.attendance)}</span> · ${signed(TeachingAnalysis.score(r))} points</span></div><p>${escape(r.note || "No student note for this meeting.")}</p></article>`).join("")}</div>` : empty("No saved student records in this period."));
+    $("#student-detail-body").innerHTML = `<div class="individual-insight"><strong>From saved records</strong><p>${escape(insight)}</p><div style="margin-top:8px"><button type="button" class="button button-primary" id="student-parent-pdf-btn">Download Parent / Student Report (PDF)</button></div></div><div class="student-mini-metrics">${metric("Attendance",percent(student.attendance),quantity(student.absent,"absence"))}${metric("Points",student.count ? signed(student.points) : '—',student.positive + " positive · " + student.negative + " noise marks")}${metric("Quarter",student.quarter?.complete ? `Grade ${student.quarter.grade}` : '—',student.quarter?.complete ? `${student.quarter.rounded}/${student.quarter.totalMax || 100}` : (student.quarter?.reason || 'No term marks'))}</div>${skillsHtml}<h3 class="timeline-title">Meeting history</h3>` + (student.records.length ? `<div class="student-timeline">${student.records.map(r=>`<article><div><strong>${dateLabel(r.date)}</strong><span>${escape(groupName(r.classId))} · <span class="attendance-status is-${escape(r.attendance)}">${escape(r.attendance)}</span> · ${signed(TeachingAnalysis.score(r))} points</span></div><p>${escape(r.note || "No student note for this meeting.")}</p></article>`).join("")}</div>` : empty("No saved student records in this period."));
+    $("#student-parent-pdf-btn")?.addEventListener("click", async () => {
+      try {
+        const assets = await loadBrowserPdfAssets();
+        const cls = (data.classes || []).find(c => c.id === student.primaryClassId) || null;
+        const gs = data.gradingSettings || {};
+        const term = Number(summary.term || gs.currentTerm || 1);
+        const classAssessments = (data.assessments || []).filter(a => a.classId === student.primaryClassId && Number(a.term) === term && a.active !== false);
+        const tf = (data.termFormative || []).find(x => x.classId === student.primaryClassId && Number(x.term) === term);
+        const bytes = await createStudentProgressPdf({
+          student,
+          className: cls?.name || student.primaryClassId || 'Class',
+          subject: cls?.subject || '',
+          term,
+          startDate: $("#analysis-start")?.value || '',
+          endDate: $("#analysis-end")?.value || '',
+          includeNotes: true,
+          records: student.records || [],
+          assessments: classAssessments,
+          formativeScore: tf?.scores?.[student.id],
+          quarter: student.quarter,
+          skills: student.skills || [],
+          settings: {school: gs.schoolName || 'Teaching Desk', year: gs.academicYear || '2026-2027', teacher: gs.teacherName || 'Teacher', foMax: gs.foMax ?? 10, totalMax: 100},
+        }, assets);
+        downloadPdfBytes(bytes, `Progress-Report-${String(student.name).replace(/[^A-Za-z0-9_-]+/g, '_')}-Term${term}.pdf`);
+        recordStep('export', {target: 'analysis-student-pdf'});
+      } catch (err) {
+        recordError(err, {kind: 'handled', action: 'exportStudentPdf'});
+        notice(err?.message || 'Could not generate PDF report.', true);
+      }
+    });
     if (open && !panel.open) {panel.showModal();$("#close-student-detail").focus({preventScroll:true});}
   }
   function noteText(note) {
@@ -191,6 +225,14 @@ import {attachArchives} from './archives.js';
     $("#analysis-lesson-notes").innerHTML = summary.logs.length ? summary.logs.map(log=>`<article class="analysis-lesson-note"><div><strong>${escape(groupName(log.classId))}</strong><span>${dateLabel(log.date)} · ${escape(log.lessonType || 'Lesson')} · ${escape(log.lessonStatus || 'Done')}${log.rating ? ' · Lesson rating ' + escape(log.rating) + '/5' : ''}</span></div>${log.unit ? `<p><strong>Unit:</strong> ${escape(log.unit)}</p>` : ""}${log.lessonTitle ? `<p><strong>Lesson title:</strong> ${escape(log.lessonTitle)}</p>` : ""}<p><strong>Logs:</strong> ${escape(noteText(log.notes) || "No logs added.")}</p>${log.nextClassNotes ? `<p><strong>Next class:</strong> ${escape(log.nextClassNotes)}</p>` : ""}</article>`).join("") : empty("No saved lesson notes in this selection.");
   }
   $("#refresh-analysis").addEventListener("click",load);
+  $("#export-analysis-csv")?.addEventListener("click", () => {
+    if (!summary || !data) return;
+    const classById = new Map((data.classes || []).map(c => [c.id, c]));
+    const rows = summary.students.map(s => ({...s, sig: TeachingAnalysis.signal(s)}));
+    const csv = buildAnalysisSummaryCsv({students: rows, classById, term: summary.term || 1});
+    downloadCsv(csv, `analysis-summary-${$("#analysis-start")?.value || 'all'}_to_${$("#analysis-end")?.value || 'all'}.csv`);
+    recordStep('export', {target: 'classic-analysis-csv'});
+  });
   ["#analysis-start","#analysis-end"].forEach(s=>$(s).addEventListener("change",()=>{showAllStudents=false;load();}));
   $("#all-dates").addEventListener("click",()=>{$("#analysis-start").value="";$("#analysis-end").value="";showAllStudents=false;load();});
   $("#analysis-search").addEventListener("input",()=>{showAllStudents=false;renderStudents();});

@@ -33,7 +33,11 @@ import {AnalysisView} from './AnalysisView.jsx';
 import {SettingsView} from './SettingsView.jsx';
 import {XlsJournalImport} from './XlsJournalImport.jsx';
 import {TimetableImportModal} from './TimetableImportModal.jsx';
+import {ErrorBoundary} from './ErrorBoundary.jsx';
+import {installCrashLog, recordStep} from '../crash-log.js';
 import {accentFor, todayIso, useWorkspace} from './useWorkspace.js';
+
+installCrashLog({page: 'main', version: '2.0.0'});
 import {
   customCardColors,
   isCustomHexColor,
@@ -56,9 +60,13 @@ const WEEKDAY_OPTIONS = [
 function UnifiedApp() {
   const ws = useWorkspace();
   const toast = useToast();
-  const [view, setView] = useState('home'); // home | session | groups | markbook | analysis | settings
+  const [view, setViewState] = useState('home'); // home | session | groups | markbook | analysis | settings
+  const setView = (next) => {
+    setViewState(next);
+    recordStep('view-change', {view: next});
+  };
   const [selectedDate, setSelectedDate] = useState(() => todayIso());
-  const [sessionTarget, setSessionTarget] = useState(null); // {classId, date}
+  const [sessionTarget, setSessionTarget] = useState(null); // {classId, date, sessionKey}
   const [searchQuery, setSearchQuery] = useState('');
 
   // Add / Edit class modal & Timetable import modal
@@ -93,7 +101,7 @@ function UnifiedApp() {
       : Object.values(c.meetings || {});
     const normalized = rawMeetings.length
       ? [...rawMeetings]
-          .sort((a, b) => Number(a.weekday) - Number(b.weekday))
+          .sort((a, b) => Number(a.weekday) - Number(b.weekday) || String(a.start || '').localeCompare(String(b.start || '')))
           .map((m) => ({
             weekday: String(m.weekday || 1),
             start: m.start || c.start || '09:00',
@@ -117,10 +125,18 @@ function UnifiedApp() {
 
   const addMeetingRow = () => {
     setClsMeetings((prev) => {
-      if (prev.length >= 7) return prev;
+      if (prev.length >= 28) return prev;
       const used = new Set(prev.map((m) => Number(m.weekday)));
-      const nextDay = [1, 2, 3, 4, 5, 6, 7].find((d) => !used.has(d)) || 1;
+      const nextDay = [1, 2, 3, 4, 5, 6, 7].find((d) => !used.has(d)) || Number(prev[prev.length - 1]?.weekday || 1);
       const last = prev[prev.length - 1] || {start: '09:00', end: '10:00'};
+      if (used.has(nextDay)) {
+        // Adding a 2nd slot on the same weekday: default to 1 hour after the last end time
+        const endMins = Number(last.end.slice(0, 2)) * 60 + Number(last.end.slice(3, 5));
+        const sM = Math.min(22 * 60, endMins + 15);
+        const eM = Math.min(23 * 60 + 45, sM + 45);
+        const fmt = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+        return [...prev, {weekday: String(nextDay), start: fmt(sM), end: fmt(eM)}];
+      }
       return [...prev, {weekday: String(nextDay), start: last.start, end: last.end}];
     });
   };
@@ -130,12 +146,16 @@ function UnifiedApp() {
   };
 
   const meetingValidationError = (() => {
-    if (!clsMeetings.length) return 'Add at least one weekly meeting day.';
-    const seen = new Set();
+    if (!clsMeetings.length) return 'Add at least one weekly meeting slot.';
     for (const m of clsMeetings) {
-      if (seen.has(m.weekday)) return 'Choose each weekday only once.';
-      seen.add(m.weekday);
-      if (!m.start || !m.end || m.start >= m.end) return 'End time must be after start time for every day.';
+      if (!m.start || !m.end || m.start >= m.end) return 'End time must be after start time for every slot.';
+    }
+    for (let i = 0; i < clsMeetings.length; i++) {
+      for (let j = i + 1; j < clsMeetings.length; j++) {
+        if (clsMeetings[i].weekday === clsMeetings[j].weekday && clsMeetings[i].start < clsMeetings[j].end && clsMeetings[i].end > clsMeetings[j].start) {
+          return 'Two meetings on the same weekday cannot overlap in time.';
+        }
+      }
     }
     return '';
   })();
@@ -147,7 +167,7 @@ function UnifiedApp() {
     }
     setSavingClass(true);
     try {
-      const sorted = [...clsMeetings].sort((a, b) => Number(a.weekday) - Number(b.weekday));
+      const sorted = [...clsMeetings].sort((a, b) => Number(a.weekday) - Number(b.weekday) || String(a.start).localeCompare(String(b.start)));
       const [first, ...rest] = sorted;
       const saved = await ws.mutate('saveClass', {
         class: {
@@ -205,8 +225,8 @@ function UnifiedApp() {
     }
   };
 
-  const openSession = (classId, date) => {
-    setSessionTarget({classId, date});
+  const openSession = (classId, date, sessionKey = '') => {
+    setSessionTarget({classId, date, sessionKey: sessionKey || ''});
     setSelectedDate(date);
     ws.setAnchorDate(date);
     setView('session');
@@ -216,7 +236,7 @@ function UnifiedApp() {
     setSelectedDate(iso);
     ws.setAnchorDate(iso);
     if (view === 'session' && sessionTarget) {
-      setSessionTarget({...sessionTarget, date: iso});
+      setSessionTarget({...sessionTarget, date: iso, sessionKey: ''});
     }
   };
 
@@ -284,13 +304,16 @@ function UnifiedApp() {
   );
 
   const rail = (
-    <RightRail
-      data={ws.data}
-      selectedDate={selectedDate}
-      onSelectDate={handleSelectDate}
-      onOpenSession={openSession}
-      onNavigate={setView}
-    />
+    <ErrorBoundary name="Sidebar Rail" resetKey={selectedDate}>
+      <RightRail
+        data={ws.data}
+        draftScope={ws.draftScope}
+        selectedDate={selectedDate}
+        onSelectDate={handleSelectDate}
+        onOpenSession={openSession}
+        onNavigate={setView}
+      />
+    </ErrorBoundary>
   );
 
   const showRail = view === 'home';
@@ -325,59 +348,75 @@ function UnifiedApp() {
       )}
 
       {view === 'home' && (
-        <HomeView
-          data={ws.data}
-          teacherName={ws.teacherName}
-          selectedDate={selectedDate}
-          onSelectDate={handleSelectDate}
-          searchQuery={searchQuery}
-          onOpenSession={openSession}
-          onNavigate={setView}
-          onOpenAddClass={openAddClass}
-          onEditClass={openEditClass}
-          onOpenImportTimetable={() => setTimetableImportOpen(true)}
-          onMutate={ws.mutate}
-        />
+        <ErrorBoundary name="Home" resetKey={selectedDate}>
+          <HomeView
+            data={ws.data}
+            draftScope={ws.draftScope}
+            teacherName={ws.teacherName}
+            selectedDate={selectedDate}
+            onSelectDate={handleSelectDate}
+            searchQuery={searchQuery}
+            onOpenSession={openSession}
+            onNavigate={setView}
+            onOpenAddClass={openAddClass}
+            onEditClass={openEditClass}
+            onOpenImportTimetable={() => setTimetableImportOpen(true)}
+            onMutate={ws.mutate}
+          />
+        </ErrorBoundary>
       )}
 
       {view === 'session' && sessionTarget && (
-        <SessionView
-          data={ws.data}
-          classId={sessionTarget.classId}
-          date={sessionTarget.date}
-          onChangeDate={handleSelectDate}
-          onBack={() => setView('home')}
-          onMutate={ws.mutate}
-        />
+        <ErrorBoundary name="Session" resetKey={`${sessionTarget.classId}_${sessionTarget.date}_${sessionTarget.sessionKey || ''}`} onGoHome={() => setView('home')}>
+          <SessionView
+            data={ws.data}
+            draftScope={ws.draftScope}
+            classId={sessionTarget.classId}
+            date={sessionTarget.date}
+            sessionKey={sessionTarget.sessionKey || ''}
+            onChangeDate={handleSelectDate}
+            onChangeSessionKey={(nextSk) => setSessionTarget((prev) => (prev ? {...prev, sessionKey: nextSk || ''} : prev))}
+            onBack={() => setView('home')}
+            onMutate={ws.mutate}
+          />
+        </ErrorBoundary>
       )}
 
       {view === 'groups' && (
-        <GroupsView
-          data={ws.data}
-          searchQuery={searchQuery}
-          onMutate={ws.mutate}
-          onOpenSession={openSession}
-          onOpenAddClass={openAddClass}
-          onEditClass={openEditClass}
-        />
+        <ErrorBoundary name="Groups" resetKey={view} onGoHome={() => setView('home')}>
+          <GroupsView
+            data={ws.data}
+            searchQuery={searchQuery}
+            onMutate={ws.mutate}
+            onOpenSession={openSession}
+            onOpenAddClass={openAddClass}
+            onEditClass={openEditClass}
+          />
+        </ErrorBoundary>
       )}
 
       {view === 'markbook' && (
-        <MarkbookView data={ws.data} onMutate={ws.mutate} />
+        <ErrorBoundary name="Markbook" resetKey={view} onGoHome={() => setView('home')}>
+          <MarkbookView data={ws.data} onMutate={ws.mutate} />
+        </ErrorBoundary>
       )}
 
       {view === 'analysis' && (
-        <AnalysisView data={ws.data} searchQuery={searchQuery} />
+        <ErrorBoundary name="Analysis" resetKey={view} onGoHome={() => setView('home')}>
+          <AnalysisView data={ws.data} searchQuery={searchQuery} />
+        </ErrorBoundary>
       )}
 
       {view === 'settings' && (
-        <SettingsView
-          data={ws.data}
-          user={ws.user}
-          onMutate={ws.mutate}
-          isDemo={ws.isDemo}
-          onSignOut={ws.signOut}
-        />
+        <ErrorBoundary name="Settings" resetKey={view} onGoHome={() => setView('home')}>
+          <SettingsView
+            data={ws.data}
+            user={ws.user}
+            onMutate={ws.mutate}
+            isDemo={ws.isDemo}
+            onSignOut={ws.signOut}
+          />
+        </ErrorBoundary>
       )}
 
       <Modal
@@ -493,16 +532,16 @@ function UnifiedApp() {
               <div className="nu-row nu-row--between">
                 <div className="nu-row" style={{gap: 8}}>
                   <span className="edu-label">Weekly Schedule</span>
-                  <Badge tone="info">{clsMeetings.length} {clsMeetings.length === 1 ? 'day' : 'days'}</Badge>
+                  <Badge tone="info">{clsMeetings.length} {clsMeetings.length === 1 ? 'slot' : 'slots'}</Badge>
                 </div>
                 <Button
                   size="sm"
                   variant="secondary"
                   icon="plus"
-                  disabled={clsMeetings.length >= 7}
+                  disabled={clsMeetings.length >= 28}
                   onClick={addMeetingRow}
                 >
-                  Add day
+                  Add slot
                 </Button>
               </div>
 
@@ -650,7 +689,9 @@ function UnifiedApp() {
 createRoot(document.getElementById('new-ui-root')).render(
   <React.StrictMode>
     <EduRoot defaultTheme="light">
-      <UnifiedApp />
+      <ErrorBoundary name="Teaching Desk">
+        <UnifiedApp />
+      </ErrorBoundary>
     </EduRoot>
   </React.StrictMode>,
 );

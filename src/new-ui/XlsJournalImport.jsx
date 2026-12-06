@@ -17,7 +17,7 @@ import {
   Select,
   useToast,
 } from '../design-system/index.js';
-import {formatShortDate, recordClassJournalDate} from './useWorkspace.js';
+import {formatShortDate, recordClassJournalDate, todayIso} from './useWorkspace.js';
 
 const CREATE_NEW_CLASS = '__create__';
 
@@ -37,6 +37,7 @@ export const XlsJournalImport = React.forwardRef(function XlsJournalImport(
   const [xlsReading, setXlsReading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [joinedOn, setJoinedOn] = useState(() => todayIso());
 
   const openPicker = () => {
     if (!busy && !xlsReading) fileInputRef.current?.click();
@@ -173,6 +174,7 @@ export const XlsJournalImport = React.forwardRef(function XlsJournalImport(
           exportDate: item.parsed.exportDate || undefined,
           createClassIfMissing: createNew,
           students,
+          joinedOn: joinedOn || todayIso(),
           confirmRepeatedNames: Boolean(item.confirmRepeatedNames),
         });
         if (res?.createdClass) {
@@ -257,6 +259,11 @@ export const XlsJournalImport = React.forwardRef(function XlsJournalImport(
 
       {xlsReading && <Alert tone="info" title="Reading files">Parsing binary .xls journals…</Alert>}
       {xlsError && <Alert tone="danger" title="Import check">{xlsError}</Alert>}
+      {analyzedXlsFiles.length > 0 && (
+        <Field label="Enrollment Start Date" hint="Defaults to today; choose an earlier date (e.g. start of semester) to backdate enrollments">
+          <Input type="date" value={joinedOn} onChange={(e) => setJoinedOn(e.target.value)} style={{maxWidth: 210}} />
+        </Field>
+      )}
 
       <div className="nu-stack" style={{gap: 14, maxHeight: '50vh', overflowY: 'auto'}}>
         {analyzedXlsFiles.map((item) => (

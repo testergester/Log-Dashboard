@@ -107,7 +107,7 @@ async function readJsonBody(req) {
   catch { throw new HttpError(400, 'Invalid JSON body.'); }
 }
 
-export function createSchoolApi({ env = process.env, adapter, fetchImpl = fetch } = {}) {
+export function createSchoolApi({ env = process.env, adapter, fetchImpl = fetch, onError = null } = {}) {
   const store = adapter || createAdminAdapter(env, fetchImpl);
 
   return async function schoolApiMiddleware(req, res, next) {
@@ -174,6 +174,8 @@ export function createSchoolApi({ env = process.env, adapter, fetchImpl = fetch 
         'student-group': () => service.groupStudent(body),
         'transfer-request': () => service.requestTransfer(body),
         'transfer-decide': () => service.decideTransfer(body),
+        'student-transfer-class': () => service.transferStudentClass(body),
+        'audit-log': () => service.listAuditLog(body),
         'whole-class-report': () => service.wholeClassReport(body),
         mutate: () => service.mutate(body.action, body.fields || {}),
       };
@@ -181,6 +183,9 @@ export function createSchoolApi({ env = process.env, adapter, fetchImpl = fetch 
       send(200, await routes[action]());
     } catch (error) {
       const status = error instanceof HttpError ? error.status : 500;
+      if (status >= 500) {
+        onError?.(error, { route: pathname, method: req.method, status, kind: 'server' });
+      }
       send(status, {
         error: status === 500 ? 'School workspace request failed. Please try again.' : error.message,
         ...(error?.code ? { code: error.code } : {}),

@@ -1,6 +1,6 @@
 # Hosting later
 
-No service has been deployed. The supported deployment is one Node server serving the built dashboard (`index.html`, `classic.html`, `analysis.html`), `/api/timetable/extract`, and `/api/school/*` on the same public origin. No frontend URL changes or Google Sheets/App Script changes are required.
+No service has been deployed. The supported deployment is one Node server serving the built dashboard (`index.html`, `classic.html`, `analysis.html`), `/api/timetable/extract`, `/api/school/*`, and `/api/client-errors` on the same public origin. No frontend URL changes or Google Sheets/App Script changes are required.
 
 ## Build and start
 
@@ -32,6 +32,7 @@ Set these **on the running server** using the hosting platform's environment/sec
 - `FIREBASE_PROJECT_ID=dashfirebase-9f0aa`: must match the frontend Firebase project.
 - `FIREBASE_SERVICE_ACCOUNT` *(required for School-Managed Mode)*: path to a Firebase Admin SDK service-account JSON file or raw JSON string (`GOOGLE_APPLICATION_CREDENTIALS` is also accepted). Never prefix with `VITE_` or commit to Git.
 - `APP_ORIGIN=https://your-domain.example`: exact public HTTPS origin with no path or trailing slash. This lets the API validate browser origins behind the host's HTTPS reverse proxy.
+- `ERROR_WEBHOOK_URL` *(optional)*: webhook endpoint for deduplicated production server errors and scrubbed client crash alerts.
 - `PORT`: normally supplied by the host; defaults to 5175. `HOST` optionally overrides the default binding.
 
 The server validates required configuration at startup. Firebase ID-token verification uses Google's public certificates and does not require a service-account private key. Leave `FIREBASE_AUTH_EMULATOR_HOST` unset and emulator mode disabled in production.

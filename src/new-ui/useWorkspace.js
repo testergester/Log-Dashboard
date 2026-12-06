@@ -2,6 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import * as fb from '../firebase-client.js';
 import * as school from '../school-client.js';
 import {dashboardData, key, mutation, viewData} from '../data-model.js';
+import {clearScopeDrafts, draftScopeFor} from '../draft-store.js';
 import {readClassColors, setClassColor} from './class-colors.js';
 
 export const TASHKENT_TZ = 'Asia/Tashkent';
@@ -78,14 +79,28 @@ export function recordClassJournalDate(classId, {date, action}) {
   }
 }
 
-export function classMeetingsOnDate(cls, iso) {
-  if (!cls?.active || cls.scheduled === false) return null;
+export function classMeetingsListOnDate(cls, iso) {
+  if (!cls?.active || cls.scheduled === false) return [];
   const wd = weekdayOf(iso);
-  const list = Array.isArray(cls.meetings) ? cls.meetings : Object.values(cls.meetings || {});
-  const found = list.find((m) => Number(m.weekday) === wd);
-  if (found) return found;
-  if (!list.length && Number(cls.weekday) === wd) return {weekday: wd, start: cls.start, end: cls.end, room: cls.room};
-  return null;
+  const list = (Array.isArray(cls.meetings) ? cls.meetings : Object.values(cls.meetings || {}))
+    .filter((m) => Number(m.weekday) === wd)
+    .sort((a, b) => String(a.start || '').localeCompare(String(b.start || '')));
+  if (list.length) {
+    return list.map((m, idx) => ({
+      ...m,
+      sessionKey: idx === 0 ? '' : String(m.start || '').replace(':', '') || `s${idx + 1}`,
+      slotIndex: idx + 1,
+      totalSlots: list.length,
+    }));
+  }
+  if (Number(cls.weekday) === wd) {
+    return [{weekday: wd, start: cls.start, end: cls.end, room: cls.room, sessionKey: '', slotIndex: 1, totalSlots: 1}];
+  }
+  return [];
+}
+
+export function classMeetingsOnDate(cls, iso) {
+  return classMeetingsListOnDate(cls, iso)[0] || null;
 }
 
 export const ACCENT_CYCLE = ['blue', 'pink', 'green', 'orange'];
@@ -124,9 +139,10 @@ function buildDemoDb() {
     assessments: {},
     archivedAssessments: {},
     termFormative: {},
+    auditLog: {},
   };
 
-  const ctx = {uuid: () => crypto.randomUUID(), timestamp: Date.now(), today};
+  const ctx = {uuid: () => crypto.randomUUID(), timestamp: Date.now(), today, actor: {uid: 'demo', name: 'Adeola Ayo'}};
   const apply = (action, fields) => {
     const {changes} = mutation(db, action, fields, ctx);
     for (const [path, val] of Object.entries(changes)) {
@@ -299,7 +315,7 @@ export function useWorkspace() {
         let nextResult;
         setDemoDb((prev) => {
           const clone = structuredClone(prev);
-          const ctx = {uuid: () => crypto.randomUUID(), timestamp: Date.now(), today: todayIso()};
+          const ctx = {uuid: () => crypto.randomUUID(), timestamp: Date.now(), today: todayIso(), actor: {uid: 'demo', name: prev?.gradingSettings?.current?.teacherName || 'Adeola Ayo'}};
           const {changes, result} = mutation(clone, action, fields, ctx);
           for (const [path, value] of Object.entries(changes)) {
             const [section, id] = path.split('/');
@@ -342,13 +358,16 @@ export function useWorkspace() {
     await fb.emulatorLogin(email, password);
   }, []);
 
+  const draftScope = useMemo(() => draftScopeFor(user, isDemo), [user, isDemo]);
+
   const signOut = useCallback(async () => {
+    clearScopeDrafts(draftScopeFor(user, isDemo));
     if (isDemo) {
       setDemoDb(null);
       return;
     }
     await fb.logout();
-  }, [isDemo]);
+  }, [isDemo, user]);
 
   const teacherName = useMemo(() => {
     if (data.gradingSettings?.teacherName) return data.gradingSettings.teacherName;
@@ -364,6 +383,7 @@ export function useWorkspace() {
     authReady,
     user,
     isDemo,
+    draftScope,
     online: isDemo ? true : online,
     loading,
     error,

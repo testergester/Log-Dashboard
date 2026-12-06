@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {
   Badge,
   Button,
@@ -7,10 +7,21 @@ import {
   EmptyState,
   Field,
   Input,
+  ScrollArea,
   Select,
+  Switch,
   Tabs,
   useToast,
 } from '../design-system/index.js';
+import {buildAuditLogCsv, downloadCsv} from '../csv-export.js';
+import {
+  clearCrashLog,
+  downloadCrashLogJson,
+  isRemoteReportingEnabled,
+  readCrashLog,
+  setRemoteReportingEnabled,
+  subscribeCrashLog,
+} from '../crash-log.js';
 
 const ARCHIVE_TAB_LABELS = {
   classes: {singular: 'class', plural: 'classes'},
@@ -18,7 +29,7 @@ const ARCHIVE_TAB_LABELS = {
   lessons: {singular: 'lesson', plural: 'lessons'},
 };
 
-const logKey = (l) => `${l.classId}::${l.date}`;
+const logKey = (l) => `${l.classId}::${l.date}::${l.sessionKey || ''}`;
 
 export function SettingsView({data, user, onMutate, isDemo, onSignOut}) {
   const toast = useToast();
@@ -31,6 +42,25 @@ export function SettingsView({data, user, onMutate, isDemo, onSignOut}) {
   const [archiveTab, setArchiveTab] = useState('classes');
   const [selectedByTab, setSelectedByTab] = useState({classes: [], students: [], lessons: []});
   const [deletingSelected, setDeletingSelected] = useState(false);
+  const [auditTab, setAuditTab] = useState('all');
+  const [crashSnap, setCrashSnap] = useState(() => readCrashLog());
+  const [crashViewTab, setCrashViewTab] = useState('errors');
+  const [remoteReporting, setRemoteReporting] = useState(() => isRemoteReportingEnabled());
+
+  useEffect(() => {
+    const sync = () => {
+      setCrashSnap(readCrashLog());
+      setRemoteReporting(isRemoteReportingEnabled());
+    };
+    return subscribeCrashLog(sync);
+  }, []);
+
+  const auditEvents = useMemo(() => {
+    const all = Array.isArray(data.auditLog) ? data.auditLog : [];
+    if (auditTab === 'all') return all;
+    if (auditTab === 'other') return all.filter((e) => !['grades', 'attendance'].includes(e.entity));
+    return all.filter((e) => e.entity === auditTab);
+  }, [data.auditLog, auditTab]);
 
   const archivedClasses = useMemo(
     () => (data.classes || []).filter((c) => !c.active).sort((a, b) => a.name.localeCompare(b.name)),
@@ -125,7 +155,7 @@ export function SettingsView({data, user, onMutate, isDemo, onSignOut}) {
       } else {
         const logs = archivedLogs
           .filter((l) => selectedSet.has(logKey(l)))
-          .map((l) => ({classId: l.classId, date: l.date}));
+          .map((l) => ({classId: l.classId, date: l.date, sessionKey: l.sessionKey || ''}));
         await onMutate('bulkDeleteLogs', {logs});
       }
       clearTabSelection(tab);
@@ -274,18 +304,167 @@ export function SettingsView({data, user, onMutate, isDemo, onSignOut}) {
                       />
                       <div className="nu-archive-row__meta">
                         <strong>{l.className}</strong>
-                        <span className="edu-small">· {l.date}</span>
+                        <span className="edu-small">· {l.date}{l.sessionKey ? ` · Session ${l.sessionKey}` : ''}</span>
                       </div>
                     </div>
                     <div className="nu-row" style={{gap: 8}}>
-                      <Button size="sm" variant="secondary" onClick={() => runAction('restoreLog', {classId: l.classId, date: l.date}, 'Lesson restored.')}>Restore</Button>
-                      <Button size="sm" variant="danger-soft" onClick={() => runAction('deleteLog', {classId: l.classId, date: l.date}, 'Lesson deleted permanently.')}>Delete</Button>
+                      <Button size="sm" variant="secondary" onClick={() => runAction('restoreLog', {classId: l.classId, date: l.date, sessionKey: l.sessionKey || ''}, 'Lesson restored.')}>Restore</Button>
+                      <Button size="sm" variant="danger-soft" onClick={() => runAction('deleteLog', {classId: l.classId, date: l.date, sessionKey: l.sessionKey || ''}, 'Lesson deleted permanently.')}>Delete</Button>
                     </div>
                   </div>
                   {l.archiveReason && <p className="nu-archive-row__body">Reason: {l.archiveReason}</p>}
                 </div>
               );
             }) : <EmptyState icon="archive" title="No archived lessons">Archived lesson logs in the loaded date range appear here.</EmptyState>
+          )}
+        </div>
+      </Card>
+
+      {/* Append-Only Change Audit Log */}
+      <Card
+        title="Change Audit Log"
+        action={
+          <Button
+            size="sm"
+            variant="outline"
+            icon="download"
+            disabled={!auditEvents.length}
+            onClick={() => {
+              downloadCsv(buildAuditLogCsv(auditEvents), `audit-log-${new Date().toISOString().slice(0, 10)}.csv`);
+              toast({title: 'Audit log exported', message: `Exported ${auditEvents.length} audit entries.`, tone: 'success'});
+            }}
+          >
+            Export CSV
+          </Button>
+        }
+      >
+        <div className="nu-stack nu-stack--sm">
+          <p className="edu-small">
+            Append-only log of grade, attendance, lesson, and student transfer changes (last 200 entries).
+          </p>
+          <Tabs
+            label="Audit categories"
+            value={auditTab}
+            onChange={setAuditTab}
+            tabs={[
+              {value: 'all', label: 'All', count: (data.auditLog || []).length},
+              {value: 'grades', label: 'Grades', count: (data.auditLog || []).filter((e) => e.entity === 'grades').length},
+              {value: 'attendance', label: 'Attendance', count: (data.auditLog || []).filter((e) => e.entity === 'attendance').length},
+              {value: 'other', label: 'Transfers & Lessons', count: (data.auditLog || []).filter((e) => !['grades', 'attendance'].includes(e.entity)).length},
+            ]}
+          />
+          {auditEvents.length ? (
+            <ScrollArea maxHeight={300}>
+              <div className="nu-stack nu-stack--sm">
+                {auditEvents.map((e) => (
+                  <div key={e.id} className="nu-archive-row">
+                    <div className="nu-archive-row__head">
+                      <div className="nu-archive-row__meta" style={{flexWrap: 'wrap', gap: 6}}>
+                        <Badge tone={e.entity === 'grades' ? 'highlight' : e.entity === 'attendance' ? 'info' : 'success'}>
+                          {e.entity || e.action}
+                        </Badge>
+                        <strong>{e.summary || e.action}</strong>
+                      </div>
+                      <span className="edu-meta">
+                        {e.actorName || e.actorUid} · {e.createdAt ? new Date(e.createdAt).toLocaleString() : ''}
+                      </span>
+                    </div>
+                    {e.diff && <p className="nu-archive-row__body">{e.diff}</p>}
+                  </div>
+                ))}
+              </div>
+            </ScrollArea>
+          ) : (
+            <EmptyState icon="document" title="No audit entries yet">
+              Saving attendance, marks, formative grades, or moving a student automatically records an immutable audit trail here.
+            </EmptyState>
+          )}
+        </div>
+      </Card>
+
+      {/* Site-Wide Crash Log & Production Diagnostics */}
+      <Card
+        title="Crash Log & Diagnostics"
+        action={
+          <div className="nu-row" style={{gap: 8}}>
+            <Button size="sm" variant="secondary" icon="download" onClick={() => { downloadCrashLogJson(); toast({title: 'Crash log downloaded', message: 'Saved sanitized diagnostics JSON.', tone: 'info'}); }}>
+              Download JSON
+            </Button>
+            <Button size="sm" variant="danger-soft" onClick={() => { clearCrashLog(); toast({title: 'Device logs cleared', message: 'Teaching records are untouched.', tone: 'info'}); }}>
+              Clear Logs
+            </Button>
+          </div>
+        }
+      >
+        <div className="nu-stack nu-stack--sm">
+          <div className="nu-row nu-row--between" style={{flexWrap: 'wrap', gap: 10}}>
+            <p className="edu-small">
+              Privacy-scrubbed errors &amp; activity trail stored locally on this device (7-day retention). Student names, emails, and tokens are redacted automatically.
+            </p>
+            <Switch
+              checked={remoteReporting}
+              onChange={(e) => setRemoteReportingEnabled(e.target.checked)}
+              label="Send anonymized crash reports to server"
+            />
+          </div>
+          <Tabs
+            label="Crash log sections"
+            value={crashViewTab}
+            onChange={setCrashViewTab}
+            tabs={[
+              {value: 'errors', label: 'Errors', count: crashSnap.errors.length},
+              {value: 'steps', label: 'Activity Trail', count: crashSnap.steps.length},
+            ]}
+          />
+          {crashViewTab === 'errors' ? (
+            crashSnap.errors.length ? (
+              <ScrollArea maxHeight={280}>
+                <div className="nu-stack nu-stack--sm">
+                  {crashSnap.errors.slice(0, 30).map((err) => (
+                    <div key={err.id} className="nu-archive-row">
+                      <div className="nu-archive-row__head">
+                        <div className="nu-archive-row__meta" style={{flexWrap: 'wrap', gap: 6}}>
+                          <Badge tone="danger">{err.kind}</Badge>
+                          <Badge>{err.page}</Badge>
+                          <strong>{err.name}: {err.message}</strong>
+                        </div>
+                        <span className="edu-meta">{new Date(err.time).toLocaleString()}</span>
+                      </div>
+                      {err.stack?.length > 0 && (
+                        <p className="nu-archive-row__body" style={{fontFamily: 'monospace', fontSize: 11}}>
+                          {err.stack.slice(0, 4).join(' ← ')}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </ScrollArea>
+            ) : (
+              <EmptyState icon="check" title="No crashes recorded">
+                No runtime, network, or rendering errors have been logged on this device in the past 7 days.
+              </EmptyState>
+            )
+          ) : (
+            crashSnap.steps.length ? (
+              <ScrollArea maxHeight={260}>
+                <div className="nu-stack nu-stack--sm">
+                  {crashSnap.steps.slice(0, 60).map((st) => (
+                    <div key={st.id} className="nu-row nu-row--between" style={{fontSize: 12, padding: '4px 0', borderBottom: '1px solid var(--edu-color-track)'}}>
+                      <span>
+                        <Badge>{st.event}</Badge>{' '}
+                        {st.action && <strong>{st.action}</strong>}{' '}
+                        {st.view && <span>({st.view})</span>}{' '}
+                        {st.target && <span className="edu-meta">{st.target}</span>}
+                        {st.durationMs != null && <span className="edu-meta"> · {st.durationMs}ms</span>}
+                      </span>
+                      <span className="edu-meta">{new Date(st.time).toLocaleTimeString()}</span>
+                    </div>
+                  ))}
+                </div>
+              </ScrollArea>
+            ) : (
+              <EmptyState icon="document" title="No activity logged yet">Navigation and request breadcrumbs appear here automatically.</EmptyState>
+            )
           )}
         </div>
       </Card>

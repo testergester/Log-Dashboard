@@ -1,5 +1,6 @@
 // Client transport for School-Managed Mode (/api/school/*).
 import * as fb from './firebase-client.js';
+import { recordError, recordStep } from './crash-log.js';
 
 const MODE_KEY = 'dashfirebase.workspaceMode';
 
@@ -16,24 +17,32 @@ export function setPreferredMode(mode) {
 }
 
 async function apiPost(action, body = {}, requireAuth = true) {
+  const started = Date.now();
+  recordStep('request-start', { action: 'school:' + action });
   const headers = { 'Content-Type': 'application/json' };
   if (requireAuth) {
     const token = await fb.getIdToken();
     headers.Authorization = 'Bearer ' + token;
   }
-  const resp = await fetch(`/api/school/${action}`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-  });
-  const json = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    const err = new Error(json.error || 'School request failed.');
-    err.status = resp.status;
-    if (json.code) err.code = json.code;
+  try {
+    const resp = await fetch(`/api/school/${action}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const err = new Error(json.error || 'School request failed.');
+      err.status = resp.status;
+      if (json.code) err.code = json.code;
+      throw err;
+    }
+    recordStep('request-success', { action: 'school:' + action, durationMs: Date.now() - started });
+    return json;
+  } catch (err) {
+    recordError(err, { kind: 'request', action: 'school:' + action, durationMs: Date.now() - started });
     throw err;
   }
-  return json;
 }
 
 export async function usernameLogin({ schoolNumber, city, username, password }) {
@@ -64,5 +73,7 @@ export const importJournalStudents = data => apiPost('students-import-journal', 
 export const groupStudent = data => apiPost('student-group', data);
 export const requestTransfer = data => apiPost('transfer-request', data);
 export const decideTransfer = data => apiPost('transfer-decide', data);
+export const transferStudentClass = data => apiPost('student-transfer-class', data);
+export const listAuditLog = data => apiPost('audit-log', data);
 export const wholeClassReport = data => apiPost('whole-class-report', data);
 export const mutate = (action, fields = {}) => apiPost('mutate', { action, fields });

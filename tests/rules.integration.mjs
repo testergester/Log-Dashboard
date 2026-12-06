@@ -116,3 +116,22 @@ test('dual-name sourceName immutability, subjectGroups, and timetable activity/s
  await assertSucceeds(update(ref(alice,clsPath),{active:false,revision:cls.revision+1,updatedAt:serverTimestamp()}));
  await assertSucceeds(set(ref(alice,clsPath),null));
 });
+test('multi-slot meetings, multi-session logs/checklists, student transfers, enrollment dates, and append-only auditLog pass RTDB rules',async()=>{
+ await assertSucceeds(perform(alice,'alice','saveClass',{class:{requestedId:'MULTI-1',name:'Multi 1',subject:'English',weekday:1,start:'08:00',end:'08:45',room:'101',meetings:[{weekday:1,start:'13:30',end:'14:15',room:'202'}]}}));
+ await assertSucceeds(perform(alice,'alice','saveClass',{class:{requestedId:'DEST-1',name:'Dest 1',subject:'English',weekday:2,start:'08:00',end:'08:45',room:'103'}}));
+ const stOut=await assertSucceeds(perform(alice,'alice','saveStudent',{student:{classId:'MULTI-1',name:'Transfer Student',joinedOn:'2026-09-01'}}));
+ const stu=stOut.result.student;
+ await assertSucceeds(perform(alice,'alice','saveLog',{log:{classId:'MULTI-1',date:'2026-10-12',sessionKey:'1330',notes:'Afternoon'}}));
+ await assertSucceeds(perform(alice,'alice','saveChecklist',{checklist:{classId:'MULTI-1',date:'2026-10-12',sessionKey:'1330',records:[{studentId:stu.id,attendance:'present',participation:1,note:''}]}}));
+ await assertSucceeds(perform(alice,'alice','transferStudent',{studentId:stu.id,toClassId:'DEST-1',effectiveDate:'2026-10-15'}));
+ const all=(await get(ref(alice,base('alice')))).val();
+ const destEnr=Object.values(all.classStudents).find(e=>e.studentId===stu.id&&e.classId==='DEST-1');
+ await assertSucceeds(perform(alice,'alice','updateEnrollmentDate',{enrollmentId:destEnr.id,joinedOn:'2026-10-10'}));
+ // Audit log entries exist and are strictly append-only (cannot be modified or deleted by client)
+ const auditEntries=Object.values(all.auditLog||{});
+ assert.ok(auditEntries.length>=3);
+ const firstAuditPath=base('alice')+'/auditLog/'+auditEntries[0].id;
+ await assertFails(update(ref(alice,firstAuditPath),{summary:'Tampered'}));
+ await assertFails(set(ref(alice,firstAuditPath),null));
+ await assertFails(get(ref(bob,firstAuditPath)));
+});

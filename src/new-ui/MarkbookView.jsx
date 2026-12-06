@@ -8,7 +8,9 @@ import {
   quarterCalculation,
   quarterSummary,
 } from '../grading-rules.js';
-import {createTermbookPdf, downloadPdfBytes, loadBrowserPdfAssets} from '../pdf-export.js';
+import {createStudentProgressPdf, createTermbookPdf, downloadPdfBytes, loadBrowserPdfAssets} from '../pdf-export.js';
+import {TeachingAnalysis} from '../analysis-model.js';
+import {recordStep} from '../crash-log.js';
 import {XlsJournalImport} from './XlsJournalImport.jsx';
 import {
   Alert,
@@ -49,6 +51,7 @@ export function MarkbookView({data, onMutate}) {
   const [newMax, setNewMax] = useState('25');
   const [newSkill, setNewSkill] = useState('Problem Solving');
   const [exporting, setExporting] = useState(false);
+  const [exportingStudentId, setExportingStudentId] = useState('');
 
   const students = useMemo(
     () => (data.students || []).filter((s) => s.officialGroupId === selectedClassId).sort((a, b) => a.name.localeCompare(b.name)),
@@ -184,6 +187,48 @@ export function MarkbookView({data, onMutate}) {
     }
   };
 
+  const handleExportStudentReport = async (student, calc) => {
+    if (!cls || !student) return;
+    setExportingStudentId(student.id);
+    try {
+      const assets = await loadBrowserPdfAssets();
+      const teacherName = settings.teacherName || 'Teacher';
+      const analysis = TeachingAnalysis.build(data, {groups: [selectedClassId], term: Number(term)});
+      const stuStats = analysis.students.find((x) => x.id === student.id) || {
+        ...student, records: [], attended: 0, expected: 0, present: 0, late: 0, absent: 0, excused: 0, attendance: null, points: 0, skills: [],
+      };
+      const bytes = await createStudentProgressPdf({
+        student: stuStats,
+        className: cls.name,
+        subject: cls.subject,
+        term: Number(term),
+        generatedDate: todayIso(),
+        includeNotes: true,
+        records: stuStats.records || [],
+        assessments: termAssessments,
+        formativeScore: formativeRecord.scores?.[student.id],
+        quarter: calc,
+        skills: stuStats.skills || [],
+        settings: {
+          school: settings.schoolName || 'Teaching Desk',
+          subject: cls.subject,
+          year: academicYear,
+          teacher: teacherName,
+          foMax: policy.foMax,
+          totalMax: policy.totalMax,
+        },
+      }, assets);
+      const safeName = String(student.name || 'student').replace(/[^A-Za-z0-9_-]+/g, '_');
+      downloadPdfBytes(bytes, `Progress-Report-${safeName}-Term${term}.pdf`);
+      recordStep('export', {target: 'markbook-student-pdf'});
+      toast({title: 'Report exported', message: `Downloaded student progress PDF for ${student.name}.`, tone: 'success'});
+    } catch (e) {
+      toast({title: 'Export failed', message: e?.message || 'Could not build student PDF.', tone: 'danger'});
+    } finally {
+      setExportingStudentId('');
+    }
+  };
+
   if (!cls) {
     return (
       <Card>
@@ -306,6 +351,21 @@ export function MarkbookView({data, onMutate}) {
                   if (g == null) return <Badge title={calc.reason}>Pending</Badge>;
                   return <Badge dot tone={g >= 4 ? 'success' : g === 3 ? 'warning' : 'danger'}>Grade {g}</Badge>;
                 },
+              },
+              {
+                key: 'report',
+                header: '',
+                numeric: true,
+                render: ({student, calc}) => (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    loading={exportingStudentId === student.id}
+                    onClick={() => handleExportStudentReport(student, calc)}
+                  >
+                    PDF
+                  </Button>
+                ),
               },
             ]}
           />

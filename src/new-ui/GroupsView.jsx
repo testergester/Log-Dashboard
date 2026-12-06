@@ -57,9 +57,13 @@ export function GroupsView({data, searchQuery, onMutate, onOpenSession, onOpenAd
   const [studentModal, setStudentModal] = useState(null); // {mode:'add'|'edit', student?}
   const [studentName, setStudentName] = useState('');
   const [studentClassId, setStudentClassId] = useState('');
+  const [studentJoinedOn, setStudentJoinedOn] = useState(() => todayIso());
+  const [transferClassId, setTransferClassId] = useState('');
+  const [transferDate, setTransferDate] = useState(() => todayIso());
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkText, setBulkText] = useState('');
   const [bulkDefaultClass, setBulkDefaultClass] = useState('');
+  const [bulkJoinedOn, setBulkJoinedOn] = useState(() => todayIso());
   const [xlsOpen, setXlsOpen] = useState(false);
   const [xlsBusy, setXlsBusy] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -117,30 +121,71 @@ export function GroupsView({data, searchQuery, onMutate, onOpenSession, onOpenAd
     }
   }, [bulkText, activeClasses, data.students, data.archivedStudents, bulkDefaultClass]);
 
+  const activeEnrollmentFor = (student) =>
+    (data.enrollments || []).find((e) => e.studentId === student.id && e.classId === student.officialGroupId && e.active) ||
+    (data.enrollments || []).filter((e) => e.studentId === student.id && e.classId === student.officialGroupId).sort((a, b) => String(b.joinedOn).localeCompare(String(a.joinedOn)))[0] ||
+    null;
+
   const openAddStudent = () => {
     setStudentName('');
     setStudentClassId(selectedGroup !== 'all' ? selectedGroup : activeClasses[0]?.id || '');
+    setStudentJoinedOn(todayIso());
     setStudentModal({mode: 'add'});
   };
 
   const openEditStudent = (s) => {
+    const enr = activeEnrollmentFor(s);
+    const otherClass = activeClasses.find((c) => c.id !== s.officialGroupId);
     setStudentName(s.name);
     setStudentClassId(s.officialGroupId);
-    setStudentModal({mode: 'edit', student: s});
+    setStudentJoinedOn(enr?.joinedOn || todayIso());
+    setTransferClassId(otherClass?.id || '');
+    setTransferDate(todayIso());
+    setStudentModal({mode: 'edit', student: s, enrollment: enr});
   };
 
   const saveStudent = async () => {
     setBusy(true);
     try {
-      await onMutate('saveStudent', {
-        student: studentModal.mode === 'edit'
-          ? {id: studentModal.student.id, name: studentName}
-          : {name: studentName, classId: studentClassId},
-      });
+      if (studentModal.mode === 'edit') {
+        const s = studentModal.student;
+        if (studentName.trim() !== s.name) {
+          await onMutate('saveStudent', {student: {id: s.id, name: studentName}});
+        }
+        const enr = studentModal.enrollment;
+        if (enr && studentJoinedOn && studentJoinedOn !== enr.joinedOn) {
+          await onMutate('updateEnrollmentDate', {enrollmentId: enr.id, studentId: s.id, classId: s.officialGroupId, joinedOn: studentJoinedOn});
+        }
+        toast({title: 'Student updated', message: studentName, tone: 'success'});
+      } else {
+        await onMutate('saveStudent', {
+          student: {name: studentName, classId: studentClassId, joinedOn: studentJoinedOn || todayIso()},
+        });
+        toast({title: 'Student added', message: studentName, tone: 'success'});
+      }
       setStudentModal(null);
-      toast({title: studentModal.mode === 'edit' ? 'Student renamed' : 'Student added', message: studentName, tone: 'success'});
     } catch (e) {
       toast({title: 'Save failed', message: e?.message || 'Could not save student.', tone: 'danger'});
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTransferStudent = async () => {
+    const s = studentModal?.student;
+    if (!s || !transferClassId || transferClassId === s.officialGroupId) return;
+    setBusy(true);
+    try {
+      await onMutate('transferStudent', {
+        studentId: s.id,
+        toClassId: transferClassId,
+        effectiveDate: transferDate || todayIso(),
+      });
+      const destName = classById.get(transferClassId)?.name || transferClassId;
+      toast({title: 'Student moved', message: `${s.name} moved to ${destName} (effective ${transferDate || todayIso()}).`, tone: 'success'});
+      setStudentModal(null);
+    } catch (e) {
+      toast({title: 'Transfer failed', message: e?.message || 'Could not move student.', tone: 'danger'});
     } finally {
       setBusy(false);
     }
@@ -176,6 +221,7 @@ export function GroupsView({data, searchQuery, onMutate, onOpenSession, onOpenAd
     setBusy(true);
     try {
       await onMutate('importStudents', {
+        joinedOn: bulkJoinedOn || todayIso(),
         students: bulkPlan.ready.map((r) => ({name: r.name, sourceName: r.name, classId: r.classId})),
       });
       toast({title: 'Students imported', message: `Added ${bulkPlan.ready.length} students.`, tone: 'success'});
@@ -242,8 +288,8 @@ export function GroupsView({data, searchQuery, onMutate, onOpenSession, onOpenAd
                   {c.scheduled === false ? (
                     <Badge>Unscheduled</Badge>
                   ) : (
-                    meetings.map((m) => (
-                      <Badge key={m.weekday}>{WEEKDAY_LABELS[m.weekday]} {m.start}–{m.end}</Badge>
+                    meetings.map((m, idx) => (
+                      <Badge key={`${m.weekday}_${m.start}_${idx}`}>{WEEKDAY_LABELS[m.weekday]} {m.start}–{m.end}</Badge>
                     ))
                   )}
                 </div>
@@ -376,7 +422,7 @@ export function GroupsView({data, searchQuery, onMutate, onOpenSession, onOpenAd
                   numeric: true,
                   render: (s) => (
                     <div className="nu-row" style={{justifyContent: 'flex-end', gap: 6}}>
-                      <Button size="sm" variant="ghost" onClick={() => openEditStudent(s)}>Rename</Button>
+                      <Button size="sm" variant="ghost" onClick={() => openEditStudent(s)}>Edit / Move</Button>
                       <Button size="sm" variant="danger-soft" onClick={() => archiveStudent(s)}>Archive</Button>
                     </div>
                   ),
@@ -399,11 +445,11 @@ export function GroupsView({data, searchQuery, onMutate, onOpenSession, onOpenAd
         )}
       </Card>
 
-      {/* Add / Rename Student Modal */}
+      {/* Add / Edit / Move Student Modal */}
       <Modal
         open={Boolean(studentModal)}
         onClose={() => setStudentModal(null)}
-        title={studentModal?.mode === 'edit' ? 'Rename Student' : 'Add Student'}
+        title={studentModal?.mode === 'edit' ? 'Edit & Move Student' : 'Add Student'}
         footer={
           <>
             <Button variant="ghost" onClick={() => setStudentModal(null)}>Cancel</Button>
@@ -411,23 +457,68 @@ export function GroupsView({data, searchQuery, onMutate, onOpenSession, onOpenAd
           </>
         }
       >
-        <Field label="Shown Name (Uzbek Latin)">
-          <Input value={studentName} onChange={(e) => setStudentName(e.target.value)} placeholder="Full name" />
-        </Field>
-        {studentModal?.mode === 'edit' && studentModal.student?.sourceName && (
-          <Field label="Official Name (from Excel — preserved for future uploads)">
-            <Input value={studentModal.student.sourceName} disabled />
+        <div className="nu-stack nu-stack--sm">
+          <Field label="Shown Name (Uzbek Latin)">
+            <Input value={studentName} onChange={(e) => setStudentName(e.target.value)} placeholder="Full name" />
           </Field>
-        )}
-        {studentModal?.mode === 'add' && (
-          <Field label="Official Group">
-            <Select
-              value={studentClassId}
-              onChange={(e) => setStudentClassId(e.target.value)}
-              options={activeClasses.map((c) => ({value: c.id, label: c.name}))}
-            />
-          </Field>
-        )}
+          {studentModal?.mode === 'edit' && studentModal.student?.sourceName && (
+            <Field label="Official Name (from Excel — preserved for future uploads)">
+              <Input value={studentModal.student.sourceName} disabled />
+            </Field>
+          )}
+          {studentModal?.mode === 'add' && (
+            <div className="nu-grid-even">
+              <Field label="Official Group">
+                <Select
+                  value={studentClassId}
+                  onChange={(e) => setStudentClassId(e.target.value)}
+                  options={activeClasses.map((c) => ({value: c.id, label: c.name}))}
+                />
+              </Field>
+              <Field label="Enrollment Start Date" hint="Choose an earlier date to include past lessons">
+                <Input type="date" value={studentJoinedOn} onChange={(e) => setStudentJoinedOn(e.target.value)} />
+              </Field>
+            </div>
+          )}
+          {studentModal?.mode === 'edit' && studentModal.enrollment && (
+            <Field label="Enrolled Since" hint="Backdate to include earlier lessons in this class">
+              <Input type="date" value={studentJoinedOn} onChange={(e) => setStudentJoinedOn(e.target.value)} />
+            </Field>
+          )}
+          {studentModal?.mode === 'edit' && activeClasses.length > 1 && (
+            <div className="nu-stack nu-stack--sm" style={{paddingTop: 12, borderTop: '1px solid var(--edu-color-border)'}}>
+              <div className="edu-label">Move to Another Class</div>
+              <p className="edu-small">
+                Closes the current enrollment and starts a new one on the chosen date. Past attendance and grades remain linked to this student.
+              </p>
+              <div className="nu-grid-even">
+                <Field label="Destination Class">
+                  <Select
+                    value={transferClassId}
+                    onChange={(e) => setTransferClassId(e.target.value)}
+                    options={activeClasses
+                      .filter((c) => c.id !== studentModal.student?.officialGroupId)
+                      .map((c) => ({value: c.id, label: c.name}))}
+                  />
+                </Field>
+                <Field label="Effective Date">
+                  <Input type="date" value={transferDate} onChange={(e) => setTransferDate(e.target.value)} />
+                </Field>
+              </div>
+              <div className="nu-row" style={{justifyContent: 'flex-end'}}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={busy}
+                  disabled={!transferClassId}
+                  onClick={handleTransferStudent}
+                >
+                  Move student
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
       </Modal>
 
       {/* Import .xls Subject Journal Modal */}
@@ -464,13 +555,18 @@ export function GroupsView({data, searchQuery, onMutate, onOpenSession, onOpenAd
           </>
         }
       >
-        <Field label="Default Group (used when a row has no group column)">
-          <Select
-            value={bulkDefaultClass}
-            onChange={(e) => setBulkDefaultClass(e.target.value)}
-            options={activeClasses.map((c) => ({value: c.id, label: c.name}))}
-          />
-        </Field>
+        <div className="nu-grid-even">
+          <Field label="Default Group (used when a row has no group column)">
+            <Select
+              value={bulkDefaultClass}
+              onChange={(e) => setBulkDefaultClass(e.target.value)}
+              options={activeClasses.map((c) => ({value: c.id, label: c.name}))}
+            />
+          </Field>
+          <Field label="Enrollment Start Date" hint="Defaults to today; choose an earlier date if backdating">
+            <Input type="date" value={bulkJoinedOn} onChange={(e) => setBulkJoinedOn(e.target.value)} />
+          </Field>
+        </div>
         <Field label="Student List">
           <Textarea
             value={bulkText}

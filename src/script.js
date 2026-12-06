@@ -7,7 +7,12 @@ import {attachGroupsManager} from './groups-ui.js';
 import {attachAdminDashboard} from './admin-ui.js';
 import {lessonEnrollments} from './roster-model.js';
 import {buildBellPeriods} from './grading-rules.js';
+import {installCrashLog, recordError} from './crash-log.js';
+import {clearDraft as clearPersistedDraft, clearScopeDrafts, createDraftStore, draftScopeFor, saveDraft as savePersistedDraft} from './draft-store.js';
 "use strict";
+
+installCrashLog({page: 'classic', version: '2.0.0'});
+const classicDrafts = createDraftStore();
 
 const TZ = "Asia/Tashkent";
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -717,9 +722,12 @@ function saveDraft() {
   if (state.savingLessonKey === draftKey() || notes !== (saved?.notes || "") || rating !== String(saved?.rating || "") ||
       lessonType !== (saved?.lessonType || "Lesson") || lessonStatus !== (saved?.lessonStatus || "Done") ||
       LESSON_DETAIL_FIELDS.some(key => details[key] !== (saved?.[key] || ""))) {
-    state.drafts.set(draftKey(), {notes, rating, lessonType, lessonStatus, ...details});
+    const payload = {notes, rating, lessonType, lessonStatus, ...details};
+    state.drafts.set(draftKey(), payload);
+    if (state.token) savePersistedDraft(draftScopeFor({uid: state.token}), {classId: state.selectedClassId, date: state.selectedDate}, {lesson: payload});
   } else {
     state.drafts.delete(draftKey());
+    if (state.token) clearPersistedDraft(draftScopeFor({uid: state.token}), {classId: state.selectedClassId, date: state.selectedDate}, 'lesson');
   }
   updateTeachingSaveState();
 }
@@ -945,8 +953,13 @@ function saveChecklistDraft() {
     return previous && item.attendance === previous.attendance &&
       item.participation === Number(previous.participation) && item.note === (previous.note || "");
   });
-  if (same && state.savingChecklistKey !== checklistKey()) state.checklistDrafts.delete(checklistKey());
-  else state.checklistDrafts.set(checklistKey(), rows);
+  if (same && state.savingChecklistKey !== checklistKey()) {
+    state.checklistDrafts.delete(checklistKey());
+    if (state.token) clearPersistedDraft(draftScopeFor({uid: state.token}), {classId: state.selectedClassId, date: state.selectedDate}, 'checklist');
+  } else {
+    state.checklistDrafts.set(checklistKey(), rows);
+    if (state.token) savePersistedDraft(draftScopeFor({uid: state.token}), {classId: state.selectedClassId, date: state.selectedDate}, {checklist: {records: rows}});
+  }
   $("#checklist-status").textContent = same
     ? savedChecklist() ? "Saved " + savedTime(savedChecklist().updatedAt) : "Not saved yet"
     : "Unsaved changes";
@@ -1392,7 +1405,7 @@ function openClassDialog(item, defaults = {}) {
 
 let nextMeetingFieldId = 0;
 function appendClassMeeting(meeting = {}) {
-  if ($("#additional-class-meetings").children.length >= 6) return;
+  if ($("#additional-class-meetings").children.length >= 27) return;
   const fieldId = ++nextMeetingFieldId;
   const card = document.createElement("div");
   card.className = "additional-meeting";
@@ -1418,7 +1431,7 @@ function appendClassMeeting(meeting = {}) {
 }
 
 function updateAddClassMeetingButton() {
-  $("#add-class-meeting").disabled = !state.meetingScheduleReady || $("#additional-class-meetings").children.length >= 6;
+  $("#add-class-meeting").disabled = !state.meetingScheduleReady || $("#additional-class-meetings").children.length >= 27;
   $("#meeting-upgrade-hint").hidden = state.meetingScheduleReady;
 }
 
@@ -1564,9 +1577,27 @@ function resetWorkspace(){
   for(const id of ['schedule-list','student-list','previous-notes-list','archives-list','student-history','student-totals','history-title','record-notes'])document.getElementById(id)?.replaceChildren();
   updateAccess();
 }
+function hydrateClassicDrafts(uid) {
+  if (!uid) return;
+  const all = classicDrafts.readAll(draftScopeFor({uid}));
+  for (const [k, entry] of Object.entries(all)) {
+    const [cid, dt, sk] = k.split('|');
+    if (!cid || !dt || sk) continue;
+    const key2 = cid + '|' + dt;
+    if (entry.lesson) state.drafts.set(key2, entry.lesson);
+    if (entry.checklist?.records) state.checklistDrafts.set(key2, entry.checklist.records);
+  }
+}
 initializeAccess({
-  onUser:async user=>{resetWorkspace();state.token=user?.uid||'';state.view='week';state.selectedDate=todayInTashkent();updateAccess();if(user){setNotice('Loading your teaching records…');try{await loadData();setNotice('');}catch(error){handleError(error);}}},
-  onConnection:()=>updateAccess(),onError:error=>setAccessError(error.message)
+  onUser:async user=>{
+    const prevUid=state.token;
+    if(!user && prevUid) clearScopeDrafts(draftScopeFor({uid:prevUid}));
+    resetWorkspace();state.token=user?.uid||'';state.view='week';state.selectedDate=todayInTashkent();
+    if(user) hydrateClassicDrafts(user.uid);
+    updateAccess();
+    if(user){setNotice('Loading your teaching records…');try{await loadData();setNotice('');}catch(error){recordError(error,{kind:'request',action:'loadData'});handleError(error);}}
+  },
+  onConnection:()=>updateAccess(),onError:error=>{recordError(error,{kind:'handled',action:'auth'});setAccessError(error.message);}
 });
 $("#previous-date").addEventListener("click", () => changeDate(addDays(state.selectedDate, state.view === "week" ? -7 : -1)));
 $("#next-date").addEventListener("click", () => changeDate(addDays(state.selectedDate, state.view === "week" ? 7 : 1)));

@@ -4,6 +4,7 @@
 import * as schoolClient from './school-client.js';
 import { SUBJECT_NAMES, quarterCalculation, quarterSummary } from './grading-rules.js';
 import { loadBrowserPdfAssets, createTermbookPdf, downloadPdfBytes } from './pdf-export.js';
+import { buildAuditLogCsv, downloadCsv } from './csv-export.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -13,7 +14,9 @@ export function attachAdminDashboard({ getState, onReload, onNotice }) {
   const openBtn = document.querySelector('#school-admin-button');
   if (!dialog || !openBtn) return { render() {} };
 
-  let activeTab = 'teachers'; // 'teachers' | 'classes' | 'settings' | 'transfers'
+  let activeTab = 'teachers'; // 'teachers' | 'classes' | 'settings' | 'transfers' | 'audit'
+  let auditFilter = 'all';
+  let loadedAuditEvents = null;
   let createdBanner = '';
 
   function render() {
@@ -40,6 +43,7 @@ export function attachAdminDashboard({ getState, onReload, onNotice }) {
           <button type="button" class="button ${activeTab === 'classes' ? 'button-primary' : 'button-quiet'}" data-adm-tab="classes">Classes & Timetables</button>
           <button type="button" class="button ${activeTab === 'settings' ? 'button-primary' : 'button-quiet'}" data-adm-tab="settings">Grading Rules</button>
           <button type="button" class="button ${activeTab === 'transfers' ? 'button-primary' : 'button-quiet'}" data-adm-tab="transfers">Transfers (${transfers.length}) & Reports</button>
+          <button type="button" class="button ${activeTab === 'audit' ? 'button-primary' : 'button-quiet'}" data-adm-tab="audit">Audit Log</button>
         </div>
       </div>
       ${createdBanner ? `<div class="notice">${esc(createdBanner)}</div>` : ''}
@@ -156,6 +160,39 @@ export function attachAdminDashboard({ getState, onReload, onNotice }) {
           <button type="submit" class="button button-primary">Save school settings</button>
         </form>
       `;
+    } else if (activeTab === 'audit') {
+      const allAudit = Array.isArray(loadedAuditEvents) ? loadedAuditEvents : (state.auditEvents || []);
+      const filteredAudit = auditFilter === 'all'
+        ? allAudit
+        : allAudit.filter(e => (e.entity || (String(e.action || '').startsWith('mark.') || String(e.action || '').startsWith('formative.') || String(e.action || '').startsWith('assessment.') ? 'grades' : String(e.action || '').startsWith('attendance.') ? 'attendance' : String(e.action || '').startsWith('student') || String(e.action || '').startsWith('transfer.') ? 'student' : 'structure')) === auditFilter);
+      html = `
+        <div class="mb-toolbar" style="margin-bottom:12px">
+          <div class="mb-tabs">
+            ${[['all','All'],['grades','Grades'],['attendance','Attendance'],['student','Students'],['structure','Structure']].map(([k,lbl]) =>
+              `<button type="button" class="button ${auditFilter === k ? 'button-primary' : 'button-quiet'}" data-adm-audit-filter="${k}">${lbl}</button>`
+            ).join('')}
+          </div>
+          <div>
+            <button type="button" class="button button-quiet" id="adm-refresh-audit">Refresh</button>
+            <button type="button" class="button button-primary" id="adm-export-audit-csv" ${filteredAudit.length ? '' : 'disabled'}>Export Audit CSV</button>
+          </div>
+        </div>
+        <div class="mb-table-wrap">
+          <table class="mb-table">
+            <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Summary / Target</th></tr></thead>
+            <tbody>
+              ${filteredAudit.map(e => `
+                <tr>
+                  <td>${e.createdAt ? esc(new Date(e.createdAt).toLocaleString()) : ''}</td>
+                  <td><strong>${esc(e.actorName || e.actorUid || '')}</strong> <small>${esc(e.actorRole || '')}</small></td>
+                  <td><code>${esc(e.action || '')}</code></td>
+                  <td>${esc(e.summary || e.path || '')}</td>
+                </tr>
+              `).join('') || '<tr><td colspan="4">No audit events recorded for this filter.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      `;
     } else {
       html = `
         <h3>Pending Student Transfers</h3>
@@ -179,10 +216,36 @@ export function attachAdminDashboard({ getState, onReload, onNotice }) {
 
     body.innerHTML = navHtml + html;
 
-    body.querySelectorAll('[data-adm-tab]').forEach(btn => btn.addEventListener('click', () => {
+    body.querySelectorAll('[data-adm-tab]').forEach(btn => btn.addEventListener('click', async () => {
       activeTab = btn.dataset.admTab;
+      if (activeTab === 'audit' && loadedAuditEvents === null) {
+        try {
+          const res = await schoolClient.listAuditLog({ limit: 300 });
+          loadedAuditEvents = res.auditEvents || [];
+        } catch {
+          loadedAuditEvents = state.auditEvents || [];
+        }
+      }
       render();
     }));
+
+    body.querySelectorAll('[data-adm-audit-filter]').forEach(btn => btn.addEventListener('click', () => {
+      auditFilter = btn.dataset.admAuditFilter;
+      render();
+    }));
+
+    body.querySelector('#adm-refresh-audit')?.addEventListener('click', async () => {
+      try {
+        const res = await schoolClient.listAuditLog({ entity: auditFilter === 'all' ? '' : auditFilter, limit: 300 });
+        loadedAuditEvents = res.auditEvents || [];
+        render();
+      } catch (err) { onNotice(err.message, true); }
+    });
+
+    body.querySelector('#adm-export-audit-csv')?.addEventListener('click', () => {
+      const list = Array.isArray(loadedAuditEvents) ? loadedAuditEvents : (state.auditEvents || []);
+      downloadCsv(buildAuditLogCsv(list), `school-audit-log-${new Date().toISOString().slice(0, 10)}.csv`);
+    });
 
     body.querySelector('#adm-create-teacher')?.addEventListener('submit', async e => {
       e.preventDefault();

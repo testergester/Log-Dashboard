@@ -128,4 +128,35 @@ test('School-Managed Mode enforces Admin structure, teacher credentials, Group 1
   const report = await admin.wholeClassReport({ classId: schoolClass.id, term: 1 });
   assert.deepEqual(report.students.map(s => s.name), ['Alice', 'Bob']);
   assert.deepEqual(report.responsibleTeachers.map(t => t.name).sort(), ['Teacher One', 'Teacher Two']);
+
+  // 7. Multi-slot meetings, multi-session attendance/logs, attendance audit log, listAuditLog RBAC, and class transfer
+  const { schoolClass: class5E } = await admin.saveSchoolClass({ name: '5 E', subject: 'English', split: false });
+  await admin.assignTeacher({
+    teacherUid: t1.teacher.uid, classId: schoolClass.id, subject: 'English', group: 1,
+    meetings: [
+      { weekday: 1, start: '08:00', end: '08:45', room: '201' },
+      { weekday: 1, start: '13:30', end: '14:15', room: '205' },
+    ],
+  });
+  await teacher1Svc.mutate('saveLog', { log: { classId: schoolClass.id, date: '2026-10-15', notes: 'Morning' } });
+  await teacher1Svc.mutate('saveLog', { log: { classId: schoolClass.id, date: '2026-10-15', sessionKey: '1330', notes: 'Afternoon' } });
+  await teacher1Svc.mutate('saveChecklist', { checklist: { classId: schoolClass.id, date: '2026-10-15', records: [{ studentId: alice.id, attendance: 'present', participation: 1, note: '' }] } });
+  await teacher1Svc.mutate('saveChecklist', { checklist: { classId: schoolClass.id, date: '2026-10-15', sessionKey: '1330', records: [{ studentId: alice.id, attendance: 'late', participation: 0, note: 'Late' }] } });
+
+  // Teacher cannot read school audit log; Admin can filter by attendance / grades
+  await assert.rejects(() => teacher1Svc.listAuditLog({}), /School Admin/i);
+  const attAudit = await admin.listAuditLog({ entity: 'attendance' });
+  assert.equal(attAudit.auditEvents.length, 2);
+  assert.equal(attAudit.auditEvents[0].entity, 'attendance');
+  const gradeAudit = await admin.listAuditLog({ entity: 'grades' });
+  assert.ok(gradeAudit.auditEvents.some(e => e.action === 'mark.save'));
+  assert.ok(gradeAudit.auditEvents.some(e => e.action === 'formative.save'));
+
+  // Admin can batch-add with earlier joinedOn and transfer a student between classes
+  const { added: earlyBatch } = await admin.studentsBatch({ classId: schoolClass.id, names: ['Charlie'], joinedOn: '2026-09-01' });
+  const moved = await admin.transferStudentClass({ studentId: earlyBatch[0].id, toClassId: class5E.id, effectiveDate: '2026-10-01' });
+  assert.equal(moved.student.officialGroupId, class5E.id);
+  assert.equal(moved.enrollment.joinedOn, '2026-10-01');
+  const stuAudit = await admin.listAuditLog({ entity: 'student' });
+  assert.ok(stuAudit.auditEvents.some(e => e.action === 'student.transferClass'));
 });

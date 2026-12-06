@@ -14,8 +14,8 @@ A private teaching log, timetable, attendance tracker, markbook, and school-mana
 
 - `src/new-ui/` — Main React 19 Teaching Desk UI views and workspace state.
 - `src/design-system/` — Framework-agnostic CSS tokens/components (`tokens.css`, `components.css`), React wrappers, self-hosted fonts (`Open Sans`, `Poppins`), and icons.
-- `src/` — Shared domain models (`data-model.js`, `roster-model.js`, `analysis-model.js`, `grading-rules.js`), Firebase & school clients (`firebase-client.js`, `school-client.js`), importers (`student-import*.js`, `journal-import.js`, `timetable-import.js`, `timetable-format.js`), PDF exporter (`pdf-export.js`), and classic controllers (`script.js`, `analysis.js`, `admin-ui.js`, `groups-ui.js`, `markbook-ui.js`, `archives.js`).
-- `server/` — Production Node server (`index.mjs`), timetable image extraction API (`timetable-api.mjs`), and School-Managed Mode API (`school-api.mjs`, `school-service.mjs`, `school-policy.mjs`).
+- `src/` — Shared domain models (`data-model.js`, `roster-model.js`, `analysis-model.js`, `grading-rules.js`), Firebase & school clients (`firebase-client.js`, `school-client.js`), site-wide crash logger (`crash-log.js`), persistent browser draft store (`draft-store.js`), importers (`student-import*.js`, `journal-import.js`, `timetable-import.js`, `timetable-format.js`), exporters (`pdf-export.js`, `csv-export.js`), and classic controllers (`script.js`, `analysis.js`, `admin-ui.js`, `groups-ui.js`, `markbook-ui.js`, `archives.js`).
+- `server/` — Production Node server (`index.mjs`), error monitoring & `/api/client-errors` (`error-monitor.mjs`), timetable image extraction API (`timetable-api.mjs`), and School-Managed Mode API (`school-api.mjs`, `school-service.mjs`, `school-policy.mjs`).
 - `firebase/` — Realtime Database security rules (`database.rules.json`); root `firebase.json` configures local emulators.
 - `public/` — Vendored offline browser assets (`pdf-lib`, `fontkit`, `pdf.js`, `SheetJS`, and `LiberationSans` TTF fonts).
 - `tests/` — Unit, rules-emulator, hosting, and browser integration checks.
@@ -24,12 +24,14 @@ A private teaching log, timetable, attendance tracker, markbook, and school-mana
 
 ## Key capabilities
 
-- **Timetable & Lessons** — Recurring weekly classes (one meeting per weekday) with overlap detection, lesson status (`Done`, `Skipped`, `Late`, `Cancelled`), unit/title/notes/next-class notes, optional 1–5 rating, historical snapshots, and archive/restore.
-- **Rosters & Attendance** — Stable student IDs, dated enrollment periods, `Present` / `Late` / `Absent` / `Excused` marks, participation points (`−1`, `0`, `+1`), guest tagging, and per-student notes.
-- **Analysis** — Group and date-range filtering, attendance rate and participation summaries, review flags (`< 80%` attendance or negative points), and older-history loading.
-- **Markbook & Grading Engine (Termbook / PEDTECH)** — Configurable grading policies (`src/grading-rules.js`), term-based `СОР` and `СОЧ` assessments with multi-part skill weights, and live quarter/term grade calculation.
-- **Vector A4 PDF Export** — Client-side PDF generation (`src/pdf-export.js`) for assessments and quarter reports using vendored `pdf-lib`, `fontkit`, and `LiberationSans` (no external CDN requests).
-- **School-Managed Mode (`/api/school/*`)** — Optional multi-teacher school workspace managed on the Node server via `firebase-admin`. Supports school registration, Headteacher (School Admin) and Teacher roles, class/subject assignments, term locking, server-validated assessment and score writes, and temporary-password activation.
+- **Timetable & Multi-Session Lessons** — Recurring weekly classes supporting multiple non-overlapping meetings per weekday (up to 28 slots per class) and multiple independent lessons & attendance checklists on the same class/date (scheduled slots or extra same-day sessions), with overlap detection, lesson status (`Done`, `Skipped`, `Late`, `Cancelled`), unit/title/notes/next-class notes, optional 1–5 rating, historical snapshots, and archive/restore.
+- **Rosters, Transfers & Attendance** — Stable student IDs, customizable/earlier enrollment start dates (`joinedOn`), atomic student class transfers (`transferStudent`, preserving full attendance & grade history), `Present` / `Late` / `Absent` / `Excused` marks, participation points (`−1`, `0`, `+1`), guest tagging, and per-student notes.
+- **Persistent Browser Drafts** — Unsaved lesson notes and attendance marks auto-save to `localStorage` (`src/draft-store.js`), scoped strictly per signed-in user UID so drafts survive closing/reopening the browser and are purged on explicit sign-out.
+- **Analysis, Parent/Student PDF Reports & CSV Export** — Group and date-range filtering, attendance rate and participation summaries, review flags (`< 80%` attendance or negative points), RFC-4180 Excel-safe CSV exports (`Summary CSV` & `Records CSV` via `src/csv-export.js`), and privacy-safe single-student A4 Vector PDF progress reports (`createStudentProgressPdf` in `src/pdf-export.js`, with an optional teacher-notes toggle).
+- **Markbook & Grading Engine (Termbook / PEDTECH)** — Configurable grading policies (`src/grading-rules.js`), term-based `СОР` and `СОЧ` assessments with multi-part skill weights, live quarter/term grade calculation, and offline Vector A4 PDF quarter/assessment/student exports.
+- **Append-Only Audit Log** — Tracks who changed grades, formative marks, attendance, lessons, or student transfers (with before/after diffs) in both **Personal Mode** (append-only RTDB `auditLog` + Settings viewer + CSV export) and **School-Managed Mode** (`/api/school/audit-log` + School Admin Audit Log tab + CSV export).
+- **School-Managed Mode (`/api/school/*`)** — Optional multi-teacher school workspace managed on the Node server via `firebase-admin`. Supports school registration, Headteacher (School Admin) and Teacher roles, class/subject assignments, term locking, server-validated assessment/attendance/score writes, class transfers, audit log inspection, and temporary-password activation.
+- **Site-Wide CrashLog & Production Error Monitoring** — Privacy-scrubbed per-tab crash logger & activity breadcrumb recorder (`src/crash-log.js`) active across `index.html`, `classic.html`, and `analysis.html`, React root & per-view Error Boundaries (`src/new-ui/ErrorBoundary.jsx`), in-app Diagnostics & JSON export in Settings, server-side structured error logging + `POST /api/client-errors` ingestion (`server/error-monitor.mjs`), and optional webhook alerting (`ERROR_WEBHOOK_URL`).
 - **Imports**:
   - **Timetable image import (`/api/timetable/extract`)** — Extracts classes from a PNG/JPEG/WebP timetable image (up to 8 MB) using DeepSeek with optional OpenRouter fallback models, followed by an editable review step before atomic save.
   - **Bulk student paste** — Parses Markdown tables, TSV, quoted CSV, or one-name-per-line lists (up to 500 students) locally in the browser with group mapping and duplicate checks.
@@ -70,6 +72,7 @@ Public Firebase web configuration (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_
 - `FIREBASE_PROJECT_ID` — Runtime Firebase project ID used to verify ID tokens (e.g. `dashfirebase-9f0aa`).
 - `FIREBASE_SERVICE_ACCOUNT` *(required for live School-Managed Mode `/api/school/*`)* — Path to a Firebase Admin SDK service-account JSON file or raw JSON string (`GOOGLE_APPLICATION_CREDENTIALS` is also accepted). Never commit service-account JSON files.
 - `APP_ORIGIN` — Exact public HTTPS origin (no trailing slash), required for `pnpm start` in production.
+- `ERROR_WEBHOOK_URL` *(optional)* — Webhook URL (Slack/Discord/PagerDuty/relay) for deduplicated server error and client crash alerts.
 - `PORT` / `HOST` *(optional)* — Server bind settings (defaults to `5175` and `0.0.0.0`).
 
 ## Firebase & hosting
@@ -93,13 +96,14 @@ Personal teacher data lives under `teachingDashboard/v1/users/{Firebase UID}`. N
 
 | User branch | Purpose |
 | --- | --- |
-| `timetable` | Recurring classes and up to one meeting per weekday |
-| `students` | Student profiles, stable IDs, dual names (`sourceName`/`displayName`), immutable official groups |
-| `classStudents` | Enrollment periods with join/leave dates |
-| `lessonLogs` | One lesson record per class/date, including historical class details |
-| `attendanceChecklists` | One current checklist per class/date, keyed by student ID |
+| `timetable` | Recurring classes and multiple non-overlapping meetings per weekday |
+| `students` | Student profiles, stable IDs, dual names (`sourceName`/`displayName`), official group (supports tracked transfers) |
+| `classStudents` | Enrollment periods with customizable join/leave dates |
+| `lessonLogs` | Lesson records per class/date (plus optional `sessionKey` for multi-session days), including historical class details |
+| `attendanceChecklists` | Attendance checklists per class/date (plus optional `sessionKey`), keyed by student ID |
 | `assessments` / `scores` | Termbook / PEDTECH assessments and student scores |
 | `archivedStudents` / `archivedLessonLogs` | Recoverable student profiles and lesson records |
+| `auditLog` | Append-only audit trail of attendance, grade, lesson, and transfer changes |
 
 Dates use `YYYY-MM-DD`, times use `HH:mm`, and teaching dates use `Asia/Tashkent`. Update times use Firebase server timestamps, revisions reject stale saves, and archive/recovery/import changes use atomic multi-location updates.
 
@@ -118,8 +122,7 @@ pnpm test:rules     # Firebase Auth + RTDB emulator security rules tests (requir
 
 ## Deliberate limits
 
-- Archives share the same database; there is no scheduled independent backup or full edit history in this version.
-- One meeting per class per weekday and one lesson/checklist per class/date; same-day split sessions require a model change.
-- In-memory rate limits on `/api/timetable/extract` (1 concurrent request per teacher, 12/hour) assume a single server instance.
+- Archives share the same database; there is no scheduled independent backup or disaster-recovery export yet.
+- In-memory rate limits on `/api/timetable/extract` (1 concurrent request per teacher, 12/hour) and `/api/client-errors` (20/hour per IP) assume a single server instance.
 - Spark's Realtime Database has a 100-simultaneous-connection limit; monitor usage before broad school-wide rollouts.
-- Offline drafts survive failures within the current page session only and are cleared on sign-out or account change.
+- Persistent drafts live in the browser's `localStorage` per signed-in user UID (14-day retention) and are purged automatically on explicit sign-out.

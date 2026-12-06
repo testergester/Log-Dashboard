@@ -26,12 +26,13 @@ import {
 import {
   accentFor,
   addDays,
-  classMeetingsOnDate,
+  classMeetingsListOnDate,
   formatDayShort,
   formatLongDate,
   todayIso,
   weekDatesOf,
 } from './useWorkspace.js';
+import {listDraftKeys, sessionDraftKey} from '../draft-store.js';
 import {
   customCardColors,
   isCustomHexColor,
@@ -41,6 +42,7 @@ import {
 
 export function HomeView({
   data,
+  draftScope,
   teacherName,
   selectedDate,
   onSelectDate,
@@ -60,6 +62,18 @@ export function HomeView({
   const [deleteConfirmCheck, setDeleteConfirmCheck] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [classColors, setClassColors] = useState(() => readClassColors());
+  const [draftKeys, setDraftKeys] = useState(() => listDraftKeys(draftScope));
+
+  useEffect(() => {
+    setDraftKeys(listDraftKeys(draftScope));
+    const syncDrafts = () => setDraftKeys(listDraftKeys(draftScope));
+    window.addEventListener('dashfirebase:drafts-changed', syncDrafts);
+    window.addEventListener('storage', syncDrafts);
+    return () => {
+      window.removeEventListener('dashfirebase:drafts-changed', syncDrafts);
+      window.removeEventListener('storage', syncDrafts);
+    };
+  }, [draftScope]);
 
   useEffect(() => {
     const sync = () => setClassColors(readClassColors());
@@ -81,26 +95,43 @@ export function HomeView({
   const meetingsForDate = (iso) => {
     const q = searchQuery.trim().toLowerCase();
     const list = [];
+    const seen = new Set();
     for (const c of activeClasses) {
-      const m = classMeetingsOnDate(c, iso);
-      if (!m) continue;
-      if (q && !`${c.name} ${c.subject} ${m.room || ''}`.toLowerCase().includes(q)) continue;
-      const log = (data.logs || []).find((l) => l.classId === c.id && l.date === iso);
-      const checklist = (data.checklists || []).find((ch) => ch.classId === c.id && ch.date === iso);
-      list.push({cls: c, meeting: m, log, checklist});
+      const slots = classMeetingsListOnDate(c, iso);
+      for (const m of slots) {
+        if (q && !`${c.name} ${c.subject} ${m.room || ''}`.toLowerCase().includes(q)) continue;
+        const sk = m.sessionKey || '';
+        const log = (data.logs || []).find((l) => l.classId === c.id && l.date === iso && (l.sessionKey || '') === sk);
+        const checklist = (data.checklists || []).find((ch) => ch.classId === c.id && ch.date === iso && (ch.sessionKey || '') === sk);
+        seen.add(`${c.id}|${sk}`);
+        list.push({cls: c, meeting: m, sessionKey: sk, log, checklist});
+      }
     }
-    // Also include previously recorded meetings on this date if class was edited/archived
+    // Also include previously recorded or extra unscheduled sessions on this date
     for (const log of data.logs || []) {
       if (log.date !== iso) continue;
-      if (list.some((x) => x.cls.id === log.classId)) continue;
+      const sk = log.sessionKey || '';
+      if (seen.has(`${log.classId}|${sk}`)) continue;
       if (q && !`${log.className} ${log.subject} ${log.room || ''}`.toLowerCase().includes(q)) continue;
       const cls = (data.classes || []).find((c) => c.id === log.classId) || {
         id: log.classId, name: log.className, subject: log.subject, room: log.room, active: false,
       };
-      const checklist = (data.checklists || []).find((ch) => ch.classId === log.classId && ch.date === iso);
-      list.push({cls, meeting: {start: log.start, end: log.end, room: log.room}, log, checklist});
+      const checklist = (data.checklists || []).find((ch) => ch.classId === log.classId && ch.date === iso && (ch.sessionKey || '') === sk);
+      seen.add(`${log.classId}|${sk}`);
+      list.push({cls, meeting: {start: log.start, end: log.end, room: log.room, sessionKey: sk}, sessionKey: sk, log, checklist});
     }
-    return list.sort((a, b) => String(a.meeting.start || '').localeCompare(String(b.meeting.start || '')));
+    for (const ch of data.checklists || []) {
+      if (ch.date !== iso) continue;
+      const sk = ch.sessionKey || '';
+      if (seen.has(`${ch.classId}|${sk}`)) continue;
+      const cls = (data.classes || []).find((c) => c.id === ch.classId) || {
+        id: ch.classId, name: ch.classInfo?.name || ch.classId, subject: ch.classInfo?.subject || '', room: ch.classInfo?.room || '', active: false,
+      };
+      if (q && !`${cls.name} ${cls.subject} ${cls.room || ''}`.toLowerCase().includes(q)) continue;
+      seen.add(`${ch.classId}|${sk}`);
+      list.push({cls, meeting: {start: ch.classInfo?.start || '08:00', end: ch.classInfo?.end || '08:45', room: ch.classInfo?.room || '', sessionKey: sk}, sessionKey: sk, log: null, checklist: ch});
+    }
+    return list.sort((a, b) => String(a.meeting.start || '').localeCompare(String(b.meeting.start || '')) || String(a.sessionKey).localeCompare(String(b.sessionKey)));
   };
 
   const todayMeetings = useMemo(() => meetingsForDate(selectedDate), [activeClasses, data.logs, data.checklists, selectedDate, searchQuery]);
@@ -116,7 +147,7 @@ export function HomeView({
     }));
     const events = [];
     for (const iso of visibleDates) {
-      for (const {cls, meeting, log, checklist} of meetingsForDate(iso)) {
+      for (const {cls, meeting, sessionKey, log, checklist} of meetingsForDate(iso)) {
         const hasLog = Boolean(log);
         const hasAttendance = Boolean(checklist);
         const status = hasLog && hasAttendance ? 'complete' : (hasLog || hasAttendance) ? 'partial' : 'none';
@@ -131,9 +162,10 @@ export function HomeView({
         const resolvedColor = resolveClassColor(cls, classColors, accentFor);
         const custom = isCustomHexColor(resolvedColor) ? customCardColors(resolvedColor) : null;
         events.push({
-          id: `${cls.id}_${iso}`,
+          id: `${cls.id}_${iso}_${sessionKey || '1'}`,
           classId: cls.id,
           date: iso,
+          sessionKey: sessionKey || '',
           start: meeting.start || '08:00',
           end: meeting.end || '09:00',
           title: cls.subgroup ? `${cls.name} · G${cls.subgroup}` : cls.name,
@@ -334,16 +366,17 @@ export function HomeView({
           {viewMode === 'day' ? (
             todayMeetings.length ? (
               <div className="nu-grid-even">
-                {todayMeetings.map(({cls, meeting, log, checklist}) => {
+                {todayMeetings.map(({cls, meeting, sessionKey, log, checklist}) => {
                   const resolvedColor = resolveClassColor(cls, classColors, accentFor);
                   const custom = isCustomHexColor(resolvedColor) ? customCardColors(resolvedColor) : null;
                   const hasExplicitColor = Boolean(cls.color || classColors[cls.id]);
                   const presetBg = !custom && hasExplicitColor
                     ? `var(--edu-${resolvedColor}-tint, var(--edu-color-surface-muted))`
                     : 'var(--edu-color-surface-muted)';
+                  const hasDraft = draftKeys.has(sessionDraftKey({classId: cls.id, date: selectedDate, sessionKey}));
                   return (
                   <div
-                    key={cls.id}
+                    key={`${cls.id}_${sessionKey || '1'}`}
                     className={`nu-class-card${custom ? ' nu-day-card--custom' : ''}`}
                     style={custom ? custom.cssVars : {background: presetBg}}
                   >
@@ -354,6 +387,8 @@ export function HomeView({
                           {cls.subgroup && (
                             <Badge tone={cls.subgroup === 1 ? 'success' : 'warning'}>Group {cls.subgroup}</Badge>
                           )}
+                          {sessionKey && <Badge>Session {sessionKey}</Badge>}
+                          {hasDraft && <Badge tone="warning">Draft</Badge>}
                         </div>
                         <div className="edu-meta">{cls.subject} · {meeting.start}–{meeting.end}{meeting.room ? ` · ${meeting.room}` : ''}</div>
                       </div>
@@ -378,7 +413,7 @@ export function HomeView({
                       <span className="edu-small">
                         {checklist ? `${checklist.recordCount} marks saved` : 'Attendance not taken yet'}
                       </span>
-                      <Button size="sm" variant={log ? 'secondary' : 'primary'} onClick={() => onOpenSession(cls.id, selectedDate)}>
+                      <Button size="sm" variant={log ? 'secondary' : 'primary'} onClick={() => onOpenSession(cls.id, selectedDate, sessionKey)}>
                         {log || checklist ? 'Open session' : 'Take attendance'}
                       </Button>
                     </div>
@@ -404,7 +439,7 @@ export function HomeView({
               bellSchedule={data.gradingSettings || {}}
               nowMinutes={weekCalData.nowMinutes}
               onSelectDate={onSelectDate}
-              onSelectEvent={(ev) => onOpenSession(ev.classId, ev.date)}
+              onSelectEvent={(ev) => onOpenSession(ev.classId, ev.date, ev.sessionKey || '')}
               onEditEvent={
                 editingSchedule
                   ? (ev) => {

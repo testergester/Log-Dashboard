@@ -11,7 +11,8 @@ import {
   Tooltip,
   useToast,
 } from '../design-system/index.js';
-import {accentFor, classMeetingsOnDate, formatLongDate, todayIso} from './useWorkspace.js';
+import {accentFor, classMeetingsListOnDate, formatLongDate, todayIso} from './useWorkspace.js';
+import {listDraftKeys, sessionDraftKey} from '../draft-store.js';
 import {
   customCardColors,
   isCustomHexColor,
@@ -21,6 +22,7 @@ import {
 
 export function RightRail({
   data,
+  draftScope,
   selectedDate,
   onSelectDate,
   onOpenSession,
@@ -28,6 +30,17 @@ export function RightRail({
 }) {
   const toast = useToast();
   const [classColors, setClassColors] = useState(() => readClassColors());
+  const [draftKeys, setDraftKeys] = useState(() => listDraftKeys(draftScope));
+  useEffect(() => {
+    setDraftKeys(listDraftKeys(draftScope));
+    const syncDrafts = () => setDraftKeys(listDraftKeys(draftScope));
+    window.addEventListener('dashfirebase:drafts-changed', syncDrafts);
+    window.addEventListener('storage', syncDrafts);
+    return () => {
+      window.removeEventListener('dashfirebase:drafts-changed', syncDrafts);
+      window.removeEventListener('storage', syncDrafts);
+    };
+  }, [draftScope]);
   useEffect(() => {
     const sync = () => setClassColors(readClassColors());
     window.addEventListener('dashfirebase:class-colors', sync);
@@ -57,27 +70,31 @@ export function RightRail({
     return map;
   }, [data.logs, data.checklists]);
 
-  // Upcoming activities for the selected date (with 3-state attendance/log status)
+  // Upcoming activities for the selected date (supports multiple same-day slots + draft indicator)
   const dayActivities = useMemo(() => {
     const list = [];
     for (const c of activeClasses) {
-      const m = classMeetingsOnDate(c, selectedDate);
-      if (!m) continue;
-      const hasLog = Boolean((data.logs || []).find((l) => l.classId === c.id && l.date === selectedDate));
-      const hasAttendance = Boolean((data.checklists || []).find((ch) => ch.classId === c.id && ch.date === selectedDate));
-      const status = hasLog && hasAttendance ? 'complete' : (hasLog || hasAttendance) ? 'partial' : 'none';
-      const statusLabel =
-        hasLog && hasAttendance
-          ? 'Fully logged'
-          : hasAttendance
-            ? 'Attendance only'
-            : hasLog
-              ? 'Lesson log only'
-              : 'Not logged';
-      list.push({cls: c, meeting: m, status, statusLabel});
+      const slots = classMeetingsListOnDate(c, selectedDate);
+      for (const m of slots) {
+        const sk = m.sessionKey || '';
+        const hasLog = Boolean((data.logs || []).find((l) => l.classId === c.id && l.date === selectedDate && (l.sessionKey || '') === sk));
+        const hasAttendance = Boolean((data.checklists || []).find((ch) => ch.classId === c.id && ch.date === selectedDate && (ch.sessionKey || '') === sk));
+        const hasDraft = draftKeys.has(sessionDraftKey({classId: c.id, date: selectedDate, sessionKey: sk}));
+        const status = hasLog && hasAttendance ? 'complete' : (hasLog || hasAttendance) ? 'partial' : 'none';
+        const statusLabel = hasDraft
+          ? 'Unsaved local draft'
+          : hasLog && hasAttendance
+            ? 'Fully logged'
+            : hasAttendance
+              ? 'Attendance only'
+              : hasLog
+                ? 'Lesson log only'
+                : 'Not logged';
+        list.push({cls: c, meeting: m, sessionKey: sk, status, statusLabel, hasDraft});
+      }
     }
-    return list.sort((a, b) => String(a.meeting.start).localeCompare(String(b.meeting.start)));
-  }, [activeClasses, data.logs, data.checklists, selectedDate]);
+    return list.sort((a, b) => String(a.meeting.start).localeCompare(String(b.meeting.start)) || String(a.sessionKey).localeCompare(String(b.sessionKey)));
+  }, [activeClasses, data.logs, data.checklists, selectedDate, draftKeys]);
 
   const dayNum = Number(selectedDate.slice(8, 10));
 
@@ -115,19 +132,19 @@ export function RightRail({
         {dayActivities.length ? (
           <ScrollArea maxHeight={440}>
             <div className="nu-rail-grid">
-              {dayActivities.map(({cls, meeting, status, statusLabel}) => {
+              {dayActivities.map(({cls, meeting, sessionKey, status, statusLabel, hasDraft}) => {
                 const resolved = resolveClassColor(cls, classColors, accentFor);
                 const custom = isCustomHexColor(resolved) ? customCardColors(resolved) : null;
                 return (
                   <button
-                    key={cls.id}
+                    key={`${cls.id}_${sessionKey || '1'}`}
                     type="button"
                     className={`nu-rail-tile ${custom ? 'nu-rail-tile--custom' : `nu-rail-tile--${resolved}`}`}
                     style={custom ? custom.cssVars : undefined}
-                    onClick={() => onOpenSession(cls.id, selectedDate)}
+                    onClick={() => onOpenSession(cls.id, selectedDate, sessionKey)}
                   >
                     <span className="nu-rail-tile__top">
-                      <span className="nu-rail-tile__title">{cls.subgroup ? `${cls.name} · G${cls.subgroup}` : cls.name}</span>
+                      <span className="nu-rail-tile__title">{cls.subgroup ? `${cls.name} · G${cls.subgroup}` : cls.name}{hasDraft ? ' · Draft' : ''}</span>
                       <span
                         className={`nu-rail-tile__dot nu-rail-tile__dot--${status}`}
                         data-edu-tooltip={statusLabel}

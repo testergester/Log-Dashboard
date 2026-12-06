@@ -3,7 +3,7 @@
 // and strict Group 1 / Group 2 isolation for Managed Teachers.
 
 import { DEFAULT_GRADING_POLICY, normalizePolicy, isNumericScore } from '../src/grading-rules.js';
-import { key, meetingKey, termKey } from '../src/data-model.js';
+import { key, meetingKey, normalizeSessionKey, termKey } from '../src/data-model.js';
 import {
   rosterNameKey, foldedNameKey, normalizeFilename, resolveJournalSubject,
   validateSourceName, validateDisplayName,
@@ -36,16 +36,28 @@ function unpackAssessment(a, allowedStudentIds = null) {
 
 function normalizeMeetings(raw) {
   const list = Array.isArray(raw) ? raw : [];
-  requireThat(list.length <= 7, 'Choose each weekday at most once.', 400);
-  const map = {};
-  for (const m of list) {
+  requireThat(list.length <= 28, 'A class can have at most 28 weekly meetings.', 400);
+  const parsed = list.map((m) => {
     const day = Number(m.weekday);
     requireThat(Number.isInteger(day) && day >= 1 && day <= 7, 'Invalid weekday.', 400);
-    requireThat(!map[day], 'Choose each weekday only once.', 400);
     const start = String(m.start || '').trim();
     const end = String(m.end || '').trim();
     requireThat(TIME_RE.test(start) && TIME_RE.test(end) && start < end, 'Use HH:MM with end time after start time.', 400);
-    map[day] = { weekday: day, start, end, room: textField(m.room ?? '', 120, false, 'room') };
+    return { weekday: day, start, end, room: textField(m.room ?? '', 120, false, 'room') };
+  }).sort((a, b) => a.weekday - b.weekday || a.start.localeCompare(b.start));
+  for (let i = 0; i < parsed.length; i++) {
+    for (let j = i + 1; j < parsed.length; j++) {
+      if (parsed[i].weekday === parsed[j].weekday && parsed[i].start < parsed[j].end && parsed[i].end > parsed[j].start) {
+        throw new HttpError(400, 'Two meetings on the same weekday cannot overlap.');
+      }
+    }
+  }
+  const map = {};
+  const seenDays = new Set();
+  for (const m of parsed) {
+    const slotKey = seenDays.has(m.weekday) ? `${m.weekday}_${m.start.replace(':', '')}` : String(m.weekday);
+    seenDays.add(m.weekday);
+    map[slotKey] = m;
   }
   return map;
 }
@@ -65,17 +77,105 @@ export class SchoolService {
 
   schoolRoot(schoolId) { return `schools/${schoolId}`; }
 
-  async audit(schoolId, action, path, before, after) {
+  async audit(schoolId, action, path, before, after, meta = {}) {
     const id = this.uuid();
+    const entity = meta.entity || (
+      action.startsWith('mark.') || action.startsWith('formative.') || action.startsWith('assessment.') ? 'grades'
+      : action.startsWith('attendance.') ? 'attendance'
+      : action.startsWith('lesson.') ? 'lesson'
+      : action.startsWith('student') || action.startsWith('transfer.') ? 'student'
+      : 'structure'
+    );
     await this.adapter.set(`${this.schoolRoot(schoolId)}/auditEvents/${id}`, {
       id,
       actorUid: this.uid,
+      actorName: meta.actorName || this.identity?.name || this.identity?.email || this.uid || 'Staff',
+      actorRole: meta.actorRole || this.identity?.role || 'staff',
       action,
+      entity,
+      ...(meta.summary ? { summary: String(meta.summary).slice(0, 300) } : {}),
       path,
       before: before ?? null,
       after: after ?? null,
       createdAt: this.now(),
     });
+  }
+
+  async listAuditLog({ entity = '', limit = 200 } = {}) {
+    const ctx = await this.context();
+    requireHeadteacher(ctx.member);
+    const raw = (await this.adapter.get(`${ctx.root}/auditEvents`)) || {};
+    const max = Math.max(1, Math.min(500, Number(limit) || 200));
+    const filterEntity = String(entity || '').trim().toLowerCase();
+    const events = values(raw)
+      .filter((e) => {
+        if (!filterEntity || filterEntity === 'all') return true;
+        const derived = e.entity || (
+          String(e.action || '').startsWith('mark.') || String(e.action || '').startsWith('formative.') || String(e.action || '').startsWith('assessment.') ? 'grades'
+          : String(e.action || '').startsWith('attendance.') ? 'attendance'
+          : String(e.action || '').startsWith('lesson.') ? 'lesson'
+          : String(e.action || '').startsWith('student') || String(e.action || '').startsWith('transfer.') ? 'student'
+          : 'structure'
+        );
+        return derived === filterEntity;
+      })
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+      .slice(0, max);
+    return { auditEvents: events };
+  }
+
+  async transferStudentClass(data = {}) {
+    const ctx = await this.context();
+    requireHeadteacher(ctx.member);
+    const studentId = identifier(data.studentId, 'student ID');
+    const toClassId = identifier(data.toClassId, 'destination class ID');
+    const effectiveDate = data.effectiveDate ? textField(data.effectiveDate, 10, true, 'transfer date') : this.today();
+    requireThat(/^\d{4}-\d{2}-\d{2}$/.test(effectiveDate), 'Transfer date must use YYYY-MM-DD.', 400);
+    const sk = key(studentId);
+    const [student, toClass, allEnrollments] = await Promise.all([
+      this.adapter.get(`${ctx.root}/students/${sk}`),
+      this.adapter.get(`${ctx.root}/classes/${key(toClassId)}`),
+      this.adapter.get(`${ctx.root}/classStudents`),
+    ]);
+    requireThat(Boolean(student) && student.active !== false, 'Student not found.', 404);
+    requireThat(Boolean(toClass) && toClass.active !== false, 'Destination active class not found.', 404);
+    requireThat(student.officialGroupId !== toClassId, 'Student is already in that class.', 400);
+
+    const now = this.now();
+    const updates = {};
+    for (const e of values(allEnrollments)) {
+      if (e.studentId === studentId && e.active) {
+        requireThat(!e.joinedOn || effectiveDate >= e.joinedOn, `Transfer date cannot be earlier than enrollment start (${e.joinedOn}).`, 400);
+        updates[`${ctx.root}/classStudents/${e.id}`] = { ...e, active: false, leftOn: effectiveDate, revision: (e.revision || 0) + 1, updatedAt: now };
+      }
+    }
+    const nextStudent = {
+      ...student,
+      officialGroupId: toClassId,
+      classKey: key(toClassId),
+      previousGroupId: student.officialGroupId,
+      transferredOn: effectiveDate,
+      revision: (student.revision || 0) + 1,
+      updatedAt: now,
+    };
+    const newEid = this.uuid();
+    const newEnrollment = {
+      id: newEid, classId: toClassId, classKey: key(toClassId),
+      studentId, studentKey: sk, joinedOn: effectiveDate, leftOn: '',
+      active: true, revision: 1, updatedAt: now,
+    };
+    updates[`${ctx.root}/students/${sk}`] = nextStudent;
+    updates[`${ctx.root}/classStudents/${newEid}`] = newEnrollment;
+    await this.adapter.update(updates);
+    await this.audit(
+      ctx.schoolId,
+      'student.transferClass',
+      `${ctx.root}/students/${sk}`,
+      { classId: student.officialGroupId },
+      { classId: toClassId, effectiveDate },
+      { actorName: ctx.member.name, actorRole: ctx.member.role, entity: 'student', summary: `Moved ${student.name} from ${student.officialGroupId} to ${toClass.name} (${effectiveDate})` },
+    );
+    return { student: nextStudent, enrollment: newEnrollment };
   }
 
   async context(allowActivation = false) {
@@ -436,13 +536,15 @@ export class SchoolService {
     requireThat(names.length >= 1 && names.length <= 100, 'Enter 1–100 student names.', 400);
 
     const now = this.now(), today = this.today(), updates = {}, added = [];
+    const joinedOn = data.joinedOn ? textField(data.joinedOn, 10, true, 'enrollment date') : today;
+    requireThat(/^\d{4}-\d{2}-\d{2}$/.test(joinedOn), 'Enrollment date must use YYYY-MM-DD.', 400);
     for (const rawName of names) {
       const name = textField(rawName, 150, true, 'student name');
       const id = `ST-${classId.replace(/[^a-zA-Z0-9_-]/g, '-')}-${this.uuid().replaceAll('-', '').slice(0, 8)}`;
       const sk = key(id);
       const student = { id, name, sourceName: name, officialGroupId: classId, classKey: key(classId), groups: {}, active: true, revision: 1, updatedAt: now };
       const eid = this.uuid();
-      const enrollment = { id: eid, classId, classKey: key(classId), studentId: id, studentKey: sk, joinedOn: today, leftOn: '', active: true, revision: 1, updatedAt: now };
+      const enrollment = { id: eid, classId, classKey: key(classId), studentId: id, studentKey: sk, joinedOn, leftOn: '', active: true, revision: 1, updatedAt: now };
       updates[`${ctx.root}/students/${sk}`] = student;
       updates[`${ctx.root}/classStudents/${eid}`] = enrollment;
       added.push(student);
@@ -1183,16 +1285,18 @@ export class SchoolService {
       authorizeScope(ctx.member, assignment, classId);
       const date = textField(i.date, 10, true, 'date');
       requireThat(/^\d{4}-\d{2}-\d{2}$/.test(date), 'Invalid lesson date.', 400);
-      const id = meetingKey(classId, date);
+      const sessionKey = normalizeSessionKey(i.sessionKey);
+      const id = meetingKey(classId, date, sessionKey);
       const path = `${ctx.root}/lessonLogs/${id}`;
       const old = await this.adapter.get(path);
       const klass = await this.adapter.get(`${ctx.root}/classes/${key(classId)}`);
       const next = {
         classId, classKey: key(classId), date,
+        ...(sessionKey ? { sessionKey } : {}),
         className: old?.className || klass?.name || classId,
         subject: old?.subject || assignment?.subject || klass?.subject || 'Subject',
-        start: old?.start || assignment?.start || '08:00',
-        end: old?.end || assignment?.end || '08:45',
+        start: old?.start || i.start || assignment?.start || '08:00',
+        end: old?.end || i.end || assignment?.end || '08:45',
         room: old?.room || assignment?.room || '',
         notes: textField(i.notes ?? '', 5000, false, 'notes'),
         rating: Number.isInteger(Number(i.rating)) && Number(i.rating) >= 0 && Number(i.rating) <= 5 ? Number(i.rating) : 0,
@@ -1205,6 +1309,14 @@ export class SchoolService {
         updatedAt: now,
       };
       await this.adapter.set(path, next);
+      await this.audit(
+        ctx.schoolId,
+        old ? 'lesson.update' : 'lesson.create',
+        path,
+        old ? { lessonStatus: old.lessonStatus, rating: old.rating } : null,
+        { lessonStatus: next.lessonStatus, rating: next.rating },
+        { actorName: ctx.member.name, actorRole: ctx.member.role, entity: 'lesson', summary: `${old ? 'Updated' : 'Saved'} lesson for ${next.className} on ${date}${sessionKey ? ` (session ${sessionKey})` : ''}` },
+      );
       return next;
     }
 
@@ -1214,11 +1326,13 @@ export class SchoolService {
       const assignment = await getAssignment(classId);
       authorizeScope(ctx.member, assignment, classId);
       const date = textField(i.date, 10, true, 'date');
-      const id = meetingKey(classId, date);
+      const sessionKey = normalizeSessionKey(i.sessionKey);
+      const id = meetingKey(classId, date, sessionKey);
       const path = `${ctx.root}/attendanceChecklists/${id}`;
       const old = await this.adapter.get(path);
       const allStudents = (await this.adapter.get(`${ctx.root}/students`)) || {};
       const merged = { ...(old?.records || {}) };
+      const diffs = [];
       for (const r of (i.records || [])) {
         const sk = key(r.studentId);
         const s = allStudents[sk];
@@ -1228,20 +1342,38 @@ export class SchoolService {
           requireThat(coversTeachingGroup(assignment.group, sg), 'Student is outside your assigned group.', 403);
         }
         requireThat(['present', 'absent', 'late', 'excused'].includes(r.attendance) && [-1, 0, 1].includes(r.participation), 'Invalid attendance or participation.', 400);
-        merged[sk] = {
+        const nextRec = {
           studentId: s.id, studentName: s.name,
           attendance: r.attendance,
           participation: ['absent', 'excused'].includes(r.attendance) ? 0 : r.participation,
           note: textField(r.note ?? '', 300, false, 'student note'),
         };
+        const prevRec = old?.records?.[sk];
+        if (!prevRec) {
+          if (nextRec.attendance !== 'present' || nextRec.participation !== 0) {
+            diffs.push(`${s.name}: ${nextRec.attendance}(${nextRec.participation})`);
+          }
+        } else if (prevRec.attendance !== nextRec.attendance || prevRec.participation !== nextRec.participation || prevRec.note !== nextRec.note) {
+          diffs.push(`${s.name}: ${prevRec.attendance}(${prevRec.participation})->${nextRec.attendance}(${nextRec.participation})`);
+        }
+        merged[sk] = nextRec;
       }
       const next = {
         schemaVersion: 1, classId, classKey: key(classId), lessonDate: date, date,
+        ...(sessionKey ? { sessionKey } : {}),
         records: merged, revision: (old?.revision || 0) + 1, updatedAt: now,
         classInfo: old?.classInfo || { id: classId, name: assignment?.className || classId, subject: assignment?.subject || '', start: assignment?.start || '08:00', end: assignment?.end || '08:45', room: assignment?.room || '' },
       };
       await this.adapter.set(path, next);
-      return { classId, date, revision: next.revision, updatedAt: now, recordCount: values(merged).length, storage: 'school-rtdb', checklist: { ...next, records: values(merged) } };
+      await this.audit(
+        ctx.schoolId,
+        old ? 'attendance.update' : 'attendance.create',
+        path,
+        old ? { recordCount: values(old.records).length } : null,
+        { recordCount: values(merged).length, changes: diffs.slice(0, 25) },
+        { actorName: ctx.member.name, actorRole: ctx.member.role, entity: 'attendance', summary: `${old ? 'Updated' : 'Saved'} attendance for ${next.classInfo.name} on ${date}${sessionKey ? ` (session ${sessionKey})` : ''} (${values(merged).length} students)` },
+      );
+      return { classId, date, sessionKey, revision: next.revision, updatedAt: now, recordCount: values(merged).length, storage: 'school-rtdb', checklist: { ...next, records: values(merged) } };
     }
 
     if (action === 'saveAssessment') {
@@ -1305,7 +1437,7 @@ export class SchoolService {
       else delete nextMarks[sk];
       const next = { ...old, marks: nextMarks, revision: (old.revision || 0) + 1, updatedAt: now };
       await this.adapter.set(path, next);
-      await this.audit(ctx.schoolId, 'mark.save', `${path}/marks/${sk}`, old.marks?.[sk] || null, nextMarks[sk] || null);
+      await this.audit(ctx.schoolId, 'mark.save', `${path}/marks/${sk}`, old.marks?.[sk] || null, nextMarks[sk] || null, { actorName: ctx.member.name, actorRole: ctx.member.role, entity: 'grades', summary: `Updated ${old.name} mark for ${student.name}` });
       return { assessment: unpackAssessment(next), revision: next.revision, updatedAt: now };
     }
 
@@ -1342,7 +1474,7 @@ export class SchoolService {
         records: nextRecords, revision: (old?.revision || 0) + 1, updatedAt: now,
       };
       await this.adapter.set(path, next);
-      await this.audit(ctx.schoolId, 'formative.save', `${path}/records/${sk}`, old?.records?.[sk] || null, nextRecords[sk] || null);
+      await this.audit(ctx.schoolId, 'formative.save', `${path}/records/${sk}`, old?.records?.[sk] || null, nextRecords[sk] || null, { actorName: ctx.member.name, actorRole: ctx.member.role, entity: 'grades', summary: `Updated Term ${term} ФО for ${student.name}` });
       return { ...next, scores: Object.fromEntries(values(nextRecords).map(r => [r.studentId, r.score])) };
     }
 

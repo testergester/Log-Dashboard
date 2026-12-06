@@ -2,6 +2,7 @@ import http from 'node:http';
 import {readFile,stat} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import { createErrorMonitor } from './error-monitor.mjs';
 import {createTimetableApi} from './timetable-api.mjs';
 import {createSchoolApi} from './school-api.mjs';
 for(const file of ['.env.local','.env.server']){try{process.loadEnvFile(file);}catch(e){if(e.code!=='ENOENT')throw e;}}
@@ -14,12 +15,14 @@ const origin=new URL(process.env.APP_ORIGIN);
 if(origin.origin!==process.env.APP_ORIGIN||!(origin.protocol==='https:'||(origin.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(origin.hostname))))throw new Error('APP_ORIGIN must be an exact HTTPS origin without a trailing slash; HTTP is allowed only for local testing.');
 const root=path.join(path.dirname(fileURLToPath(import.meta.url)),'../dist');
 await stat(path.join(root,'index.html')).catch(()=>{throw new Error('Missing production build. Run pnpm build before pnpm start.');});
-const api=createTimetableApi();
-const schoolApi=createSchoolApi();
+const errorMonitor=createErrorMonitor();
+errorMonitor.installProcessHandlers();
+const api=createTimetableApi({onError:errorMonitor.reportServerError});
+const schoolApi=createSchoolApi({onError:errorMonitor.reportServerError});
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.ttf':'font/ttf','.woff2':'font/woff2'};
 const server=http.createServer((req,res)=>{
   if(req.url==='/healthz'&&['GET','HEAD'].includes(req.method)){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(req.method==='HEAD'?undefined:'{"status":"ok"}');return;}
-  schoolApi(req,res,()=>api(req,res,async()=>{
+  errorMonitor.middleware(req,res,()=>schoolApi(req,res,()=>api(req,res,async()=>{
     try{
       if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return;}
       const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
@@ -29,7 +32,7 @@ const server=http.createServer((req,res)=>{
       res.writeHead(200,{'Content-Type':types[path.extname(target)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':pathname.startsWith('/assets/')?'public, max-age=31536000, immutable':'no-cache'});
       res.end(body);
     }catch{res.writeHead(404).end();}
-  }));
+  })));
 });
 server.requestTimeout=100000;
 const port=Number(process.env.PORT??5175);

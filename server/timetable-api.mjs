@@ -87,7 +87,7 @@ async function readBody(req) {
   for await(const chunk of req){size+=chunk.length;if(size>12*1024*1024)throw error(413,'Choose an image smaller than 8 MB.');chunks.push(chunk);}
   try{return JSON.parse(Buffer.concat(chunks).toString());}catch{throw error(400,'Invalid image request.');}
 }
-export function createTimetableApi({env=process.env,fetchImpl=fetch,verifyToken,now=Date.now}={}) {
+export function createTimetableApi({env=process.env,fetchImpl=fetch,verifyToken,now=Date.now,onError=null}={}) {
   const active=new Set(),usage=new Map();
   async function verify(token){
     if(verifyToken)return verifyToken(token);
@@ -211,7 +211,11 @@ export function createTimetableApi({env=process.env,fetchImpl=fetch,verifyToken,
         }
       }
       throw lastErr||error(502,'Timetable reading failed. Please try again.');
-    }catch(e){send(e.status||502,{error:e.name==='AbortError'?'Image reading timed out. Try a smaller or clearer image.':e.status?e.message:'Image reading is unavailable. Please try again.'});}
+    }catch(e){
+      const status=e.status||502;
+      if(status>=500)onError?.(e,{route:'/api/timetable/extract',method:req.method,status,kind:'server'});
+      send(status,{error:e.name==='AbortError'?'Image reading timed out. Try a smaller or clearer image.':e.status?e.message:'Image reading is unavailable. Please try again.'});
+    }
     finally{clearTimeout(timer);if(acquired)active.delete(uid);}
   };
 }
