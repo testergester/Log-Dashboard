@@ -56,7 +56,7 @@ globalThis.DashboardArchive = (() => {
     busy = true;
     const current = ++generation;
     page.setAttribute("aria-busy", "true");
-    const controls = [...page.querySelectorAll("button, input")].filter((node) => !node.disabled);
+    const controls = [...page.querySelectorAll("button, input, select")].filter((node) => !node.disabled);
     controls.forEach((node) => { node.disabled = true; });
     try {
       status("Working…");
@@ -112,12 +112,12 @@ globalThis.DashboardArchive = (() => {
     });
   }
 
-  function addTextFields(card, labels, values, notesIndex = -1) {
+  function addTextFields(card, labels, values, noteColumns = []) {
     const list = element("dl");
     for (let index = 0; index < values.length; index++) {
       if (!values[index]) continue;
       const value = element("dd");
-      if (index === notesIndex) showLessonNotes(value, values[index]);
+      if (noteColumns.includes(index)) showLessonNotes(value, values[index]);
       else value.textContent = values[index];
       list.append(element("dt", labels[index] || "Column " + (index + 1)), value);
     }
@@ -177,7 +177,8 @@ globalThis.DashboardArchive = (() => {
     if (source === "StudentMeetingRecords") cells[3] = findStudent(cells[3], names);
     if (source === "ClassStudents") cells[1] = findStudent(cells[1], names);
     if (source === "LessonLogs") {
-      addTextFields(item, headers[source] || [], cells, 7);
+      const labels = headers[source] || [];
+      addTextFields(item, labels, cells, [7, labels.indexOf("Notes for next class")]);
       return item;
     }
     if (source === "Timetable" && cells[9]) {
@@ -310,8 +311,13 @@ globalThis.DashboardArchive = (() => {
       content.append(returnButton, results);
       const grouped = category === "Students" && Array.isArray(result.studentGroups);
       if (grouped) drawStudentGroups(results, meta, result, query);
-      else if (meta.restorable) {
-        results.append(button("Select " + categoryName + " to restore", () => openCategoryRestore(id, category, results), true));
+      else {
+        const tools = [];
+        if (meta.restorable) tools.push(button("Select " + categoryName + " to restore", () => openCategoryRestore(id, category, results), true));
+        if (category === "Logs" && state.archivedLessonNotes !== null) {
+          tools.push(button("Assign lesson notes", () => openNoteAssignments(meta, () => browse(id, category, offset, query))));
+        }
+        if (tools.length) results.append(actions(...tools));
       }
       const records = grouped ? element("details") : results;
       if (grouped) {
@@ -337,6 +343,164 @@ globalThis.DashboardArchive = (() => {
     input.checked = checked;
     wrapper.className = "archive-checkbox";
     return [wrapper, input];
+  }
+
+  function openNoteAssignments(meta, back) {
+    return run(async (current) => {
+      const data = await call("archiveNoteChoices", {archiveId: meta.id});
+      if (!current()) return;
+      status();
+      drawNoteAssignments(meta, back, data);
+    });
+  }
+
+  function drawNoteAssignments(meta, back, data, range = meta.options) {
+    const [fromLabel, from] = field("From", "date", range.from);
+    const [toLabel, to] = field("To", "date", range.to);
+    for (const input of [from, to]) {
+      input.required = true;
+      input.min = meta.options.from;
+      input.max = meta.options.to;
+    }
+    const form = element("form");
+    const confirmation = element("section");
+    confirmation.setAttribute("aria-labelledby", "archive-note-preview-title");
+    const previewButton = element("button", "Preview assignment");
+    previewButton.type = "submit";
+    previewButton.className = "button button-primary";
+    const empty = element("p");
+    const validRange = () => from.validity.valid && to.validity.valid && from.value <= to.value;
+    const contains = note => note.date >= from.value && note.date <= to.value;
+    const noteTitle = note => [note.date, note.lessonTitle].filter(Boolean).join(" · ");
+    const groups = [];
+    form.append(actions(fromLabel, toLabel), empty);
+
+    function update() {
+      confirmation.replaceChildren();
+      status();
+      let visible = false, selected = false, hasDestination = true;
+      const valid = validRange();
+      for (const group of groups) {
+        const included = group.choices.filter(({note}) => contains(note));
+        group.panel.hidden = !valid || !included.length;
+        visible ||= Boolean(included.length);
+        group.choices.forEach(({note, row, input}) => {
+          row.hidden = !contains(note);
+          if (valid && row.hidden) input.checked = false;
+        });
+        const count = included.filter(({input}) => input.checked).length;
+        group.all.checked = count > 0 && count === included.length;
+        group.all.indeterminate = count > 0 && count < included.length;
+        if (count) {
+          selected = true;
+          hasDestination &&= Boolean(group.destination.value);
+        }
+      }
+      empty.hidden = valid && visible;
+      empty.textContent = valid ? "No archived lessons with notes in this date range." : "Choose an ordered date range within this archive.";
+      previewButton.disabled = !valid || !selected || !hasDestination;
+    }
+
+    function makePreview(changes) {
+      if (!form.reportValidity()) return;
+      confirmation.replaceChildren();
+      return run(async (current) => {
+        const {entries, ...plan} = await call("archiveNotePreview", {archiveId: meta.id, from: from.value, to: to.value, changes});
+        if (!current()) return;
+        const heading = element("h4", "Preview note assignment");
+        heading.id = "archive-note-preview-title";
+        heading.tabIndex = -1;
+        const list = element("ul");
+        for (const entry of entries) {
+          const {className, destination, previous, status} = entry;
+          const route = status === "remove" ? className + " · Remove link to " + previous.name
+            : !destination ? className + " · Link already removed"
+              : className + " → " + destination.name;
+          const row = element("li");
+          row.append(element("strong", route), element("div", noteTitle(entry)));
+          if (status === "unchanged" && destination) row.append(element("div", "Already assigned"));
+          if (status === "move") row.append(element("div", "Move from " + previous.name + " to " + destination.name));
+          list.append(row);
+        }
+        const apply = button("Apply assignment", () => run(async (stillOpen) => {
+          try {
+            await call("archiveNoteCommit", plan);
+          } catch (error) {
+            if (/after the preview|no longer available|active destination/.test(error.message)) confirmation.replaceChildren();
+            throw error;
+          }
+          try {
+            await loadData();
+            if (!stillOpen()) return;
+            const saved = await call("archiveNoteChoices", {archiveId: meta.id});
+            if (!stillOpen()) return;
+            drawNoteAssignments(meta, back, saved, plan);
+            status("Lesson note assignments saved.");
+          } catch (error) {
+            if (isSessionError(error)) throw error;
+            if (!stillOpen()) return;
+            confirmation.replaceChildren();
+            status("Lesson note assignments saved. Reload to see the updated links.", true);
+          }
+        }), true);
+        if (changes.every(([, destination]) => !destination)) apply.textContent = "Apply removal";
+        confirmation.replaceChildren(heading, list, apply);
+        heading.focus();
+        status();
+      });
+    }
+
+    for (const group of data.groups) {
+      const panel = element("fieldset");
+      const title = group.name === group.id ? group.name : group.name + " · " + group.id;
+      const [allLabel, all] = checkbox("Select all notes in " + title, false);
+      const destinationLabel = element("label", "Assign " + title + " to");
+      const destination = element("select");
+      destination.setAttribute("aria-label", destinationLabel.textContent);
+      for (const {id, name} of [{id: "", name: "Choose a group"}, ...data.destinations]) {
+        const option = element("option", id && id !== name ? name + " · " + id : name);
+        option.value = id;
+        destination.append(option);
+      }
+      destination.value = group.suggestedDestinationId;
+      destinationLabel.append(destination);
+      panel.append(element("legend", title), actions(allLabel, destinationLabel));
+      const choices = group.notes.map(note => {
+        const row = element("div");
+        row.className = "archive-note-choice";
+        const [label, input] = checkbox(noteTitle(note), false);
+        const details = element("details");
+        details.append(element("summary", "Read note"));
+        appendArchivedNoteFields(details, note);
+        row.append(label, details);
+        if (note.destination) {
+          row.append(actions(element("span", "Assigned to " + note.destination.name),
+            button("Remove link", () => makePreview([[note.id, ""]]))));
+        }
+        panel.append(row);
+        return {note, row, input};
+      });
+      all.addEventListener("change", () => {
+        const checked = all.checked;
+        choices.forEach(({note, input}) => { input.checked = checked && contains(note); });
+      });
+      groups.push({panel, all, destination, choices});
+      form.append(panel);
+    }
+    form.append(previewButton);
+    from.addEventListener("input", update);
+    to.addEventListener("input", update);
+    form.addEventListener("change", update);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      makePreview(groups.flatMap(group => group.choices.filter(({input}) => input.checked)
+        .map(({note}) => [note.id, group.destination.value])));
+    });
+    const heading = element("h3", "Assign lesson notes");
+    heading.tabIndex = -1;
+    content.replaceChildren(button("Back to Logs", back), heading, element("p", meta.options.name), form, confirmation);
+    heading.focus();
+    update();
   }
 
   function drawForm(previous = null) {

@@ -1,4 +1,4 @@
-function loadDashboard_(includeMpr) {
+function loadDashboard_(includeMpr, includeArchivedLessonNotes) {
   const spreadsheet = spreadsheet_();
   const studentLinks = studentIdLinks_(spreadsheet);
   const studentId = function(id) { return currentStudentId_(studentLinks, id); };
@@ -85,7 +85,9 @@ function loadDashboard_(includeMpr) {
     archive.marks = (archive.marks || []).map(currentMark);
     archive.students = archive.students.map(function(student) { return Object.assign({}, student, {id: studentId(student.id)}); });
   }
-  return {archivedMeetings: archive.closed, mprArchiveEvidence: includeMpr ? archive : undefined, mprRecords: mprRecords, mprError: mprError, classes: classes, logs: logs, students: students, archivedStudents: archivedStudents, enrollments: enrollments,
+  return {archivedMeetings: archive.closed, archivedLessonNotes: includeArchivedLessonNotes && typeof assignedArchiveNotes_ === 'function'
+    ? assignedArchiveNotes_(spreadsheet, classes) : undefined,
+    mprArchiveEvidence: includeMpr ? archive : undefined, mprRecords: mprRecords, mprError: mprError, classes: classes, logs: logs, students: students, archivedStudents: archivedStudents, enrollments: enrollments,
     studentIdLinks: Array.from(studentLinks, function(link) { return [link[0], studentId(link[0])]; }),
     checklists: checklists, studentRecords: studentRecords, attendanceStorage: 'json-v1',
     meetingScheduleVersion: 1, studentArchiveVersion: 1, extendedAttendanceVersion: 1,

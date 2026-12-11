@@ -95,7 +95,7 @@ function doPost(e) {
     switch (action) {
       case 'login': data = login_(request); break;
       case 'logout': data = logout_(request); break;
-      case 'load': requireSession_(request); data = loadDashboard_(request.includeMpr === true); break;
+      case 'load': requireSession_(request); data = loadDashboard_(request.includeMpr === true, request.includeArchivedLessonNotes === true); break;
       case 'extractTimetable': requireSession_(request); data = extractTimetable_(request); break;
       case 'timetableRevision': requireSession_(request); data = {revision:timetableRevision_(spreadsheet_().getSheetByName(DASHBOARD.timetable))}; break;
       case 'replaceTimetable': requireSession_(request); data = replaceTimetable_(request); break;
@@ -106,6 +106,9 @@ function doPost(e) {
       case 'archivePreview': requireSession_(request); data = archivePreview_(request); break;
       case 'archiveCommit': requireSession_(request); data = archiveCommit_(request); break;
       case 'archiveBrowse': requireSession_(request); data = archiveBrowser_(request); break;
+      case 'archiveNoteChoices': requireSession_(request); data = archiveNoteChoices_(request); break;
+      case 'archiveNotePreview': requireSession_(request); data = archiveNotePreview_(request); break;
+      case 'archiveNoteCommit': requireSession_(request); data = archiveNoteCommit_(request); break;
       case 'saveMpr': requireSession_(request); data = saveMpr_(request); break;
       case 'saveClass': requireSession_(request); data = saveClass_(request); break;
       case 'archiveClass': requireSession_(request); data = archiveClass_(request); break;

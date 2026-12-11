@@ -14,8 +14,18 @@ const { chromium } = require('playwright');
       const actions = [];
       let archive;
       let firstCommit = true;
-      const classes = [{id: '8A', name: '8A', active: true, weekday: 1, start: '09:00', end: '09:45'}];
+      const classes = [{id: '8A', name: '8A', active: true, weekday: 1, start: '09:00', end: '09:45'},
+        {id: '10B-1', name: '10B-1', active: true, weekday: 1, start: '10:00', end: '10:45'}];
       const students = [{id: 's1', name: 'Student One', group: '8A'}, {id: 's2', name: 'Student Two', group: '8A'}];
+      const archivedNotes = [
+        {id: 'outside', date: '2026-11-01', lessonTitle: 'Introductions', notes: 'Outside the chosen dates.'},
+        {id: 'early', date: '2026-11-03', lessonTitle: 'Stories',
+          notes: '<div data-lesson-notes-html="1"><b>Notice the opening.</b><script type="text/plain">Ignored fixture</script></div>', nextClassNotes: 'Bring a story.'},
+        {id: 'skip', date: '2026-11-12', lessonTitle: 'Independent practice', notes: 'Leave this practice archived.'},
+        {id: 'latest', date: '2026-11-30', lessonTitle: 'Letters', nextClassNotes: 'Bring the letters.'},
+      ];
+      const assignments = new Set();
+      await page.clock.setFixedTime(new Date('2026-12-07T03:00:00Z'));
       await page.addInitScript(() => localStorage.setItem('teaching-dashboard-session', 'fixture'));
       await page.route('http://localhost/**', (route) => {
         const file = new URL(route.request().url()).pathname.slice(1) || 'index.html';
@@ -27,7 +37,10 @@ const { chromium } = require('playwright');
         actions.push(request);
         let data;
         if (request.action === 'load') {
-          data = {classes, logs: [], students: [], enrollments: [], checklists: [], studentRecords: [], mprRecords: [],
+          data = {classes, logs: [{classId: '10B-1', date: '2026-12-01', notes: 'Group project wrap-up.'}], students: [],
+            enrollments: [], checklists: [], studentRecords: [], mprRecords: [],
+            archivedLessonNotes: request.includeArchivedLessonNotes ? archivedNotes.filter(note => assignments.has(note.id)).map(note =>
+              ({...note, archiveId: archive.id, classId: '10B-1', sourceClassName: '10B'})) : undefined,
             archivedMeetings: archive ? [{classId: '8A', date: '2026-11-30', archiveId: archive.id}] : []};
         } else if (request.action === 'archiveBrowse' && !request.id) {
           data = archive ? [archive] : [];
@@ -82,6 +95,21 @@ const { chromium } = require('playwright');
         } else if (request.action === 'restoreCommit') {
           assert.equal(request.digest, 'test-digest');
           data = {changed: 1, warning: ''};
+        } else if (request.action === 'archiveNoteChoices') {
+          assert.equal(request.archiveId, archive.id);
+          data = {groups: [{id: '10B', name: '10B', suggestedDestinationId: '10B-1', notes: archivedNotes}], destinations: classes};
+        } else if (request.action === 'archiveNotePreview') {
+          const {archiveId, from, to, changes} = request;
+          assert.equal(archiveId, archive.id);
+          assert.deepEqual({from, to}, {from: '2026-11-03', to: '2026-11-30'});
+          assert.deepEqual(changes, [['early', '10B-1'], ['latest', '10B-1']]);
+          const entries = changes.map(([id, destination]) => ({...archivedNotes.find(note => note.id === id),
+            className: '10B', destination: classes.find(group => group.id === destination), status: 'assign'}));
+          data = {archiveId, from, to, changes, revision: 'note-preview-fixture', digest: 'confirmed-note-selection', entries};
+        } else if (request.action === 'archiveNoteCommit') {
+          assert.equal(request.digest, 'confirmed-note-selection');
+          request.changes.forEach(([id]) => assignments.add(id));
+          data = {changed: assignments.size};
         } else {
           throw new Error('Unexpected request ' + request.action);
         }
@@ -234,9 +262,58 @@ const { chromium } = require('playwright');
       await history.getByRole('button', {name: 'Confirm restore'}).click();
       await history.getByRole('heading', {name: 'Restore complete'}).waitFor();
       assert.deepEqual(actions.filter(req => req.action === 'restoreCommit').map(req => req.kind), ['Archive', 'Import']);
+      await page.keyboard.press('Escape');
+      await page.locator('#archive-open').click();
+      await dialog.getByRole('button', {name: 'Browse archive'}).click();
+      await dialog.getByRole('button', {name: 'Assign lesson notes'}).click();
+      await dialog.getByLabel('From', {exact: true}).fill('2026-11-03');
+      await dialog.getByLabel('To', {exact: true}).fill('2026-11-30');
+      assert.equal(await dialog.getByRole('checkbox', {name: /Introductions/}).count(), 0);
+      const archivedStory = dialog.locator('.archive-note-choice').filter({hasText: '2026-11-03 · Stories'});
+      await archivedStory.getByText('Read note', {exact: true}).click();
+      await archivedStory.getByText('Notice the opening.').waitFor();
+      await archivedStory.getByText('Bring a story.').waitFor();
+      const allNotes = dialog.getByRole('checkbox', {name: 'Select all notes in 10B'});
+      await allNotes.check();
+      await dialog.getByRole('checkbox', {name: '2026-11-12 · Independent practice'}).uncheck();
+      assert.equal(await allNotes.evaluate(input => input.indeterminate), true);
+      const destination = dialog.getByLabel('Assign 10B to', {exact: true});
+      assert.equal(await destination.inputValue(), '10B-1');
+      await destination.selectOption('8A');
+      await destination.selectOption('10B-1');
+      await dialog.getByRole('button', {name: 'Preview assignment'}).click();
+      const notePreview = dialog.getByRole('region', {name: 'Preview note assignment'});
+      await notePreview.getByText('10B → 10B-1', {exact: true}).first().waitFor();
+      await notePreview.getByText('2026-11-03 · Stories').waitFor();
+      await notePreview.getByText('2026-11-30 · Letters').waitFor();
+      assert.equal(await notePreview.getByText(/Independent practice/).count(), 0);
+      assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+      assert.equal(actions.some(req => req.action === 'archiveNoteCommit'), false);
+      await notePreview.getByRole('button', {name: 'Apply assignment'}).click();
+      await dialog.getByText('Lesson note assignments saved.').waitFor();
+      await dialog.getByRole('link', {name: 'Back to dashboard'}).click();
+      await page.reload();
+      await page.locator('.schedule-card').filter({hasText: '10B-1'}).click();
+      if (width < 700) await page.getByRole('button', {name: 'Previous lesson', exact: true}).click();
+      else await page.locator('#previous-records > summary').press('Enter');
+      const previous = page.locator('#previous-notes-list');
+      assert.deepEqual(await previous.locator('article').evaluateAll(entries => entries.map(entry => entry.textContent.includes('Group project wrap-up.')
+        ? 'group' : entry.textContent.includes('Bring the letters.') ? 'letters' : entry.textContent.includes('Notice the opening.') ? 'stories' : 'unknown')),
+      ['group', 'letters', 'stories']);
+      const stories = previous.locator('article').filter({hasText: 'Notice the opening.'});
+      await stories.getByText('Archived from 10B', {exact: true}).waitFor();
+      await stories.getByText(/Nov 3, 2026/).waitFor();
+      await stories.getByText('Bring a story.').waitFor();
+      assert.equal(await stories.getByRole('button').count(), 0);
+      await stories.locator('strong').filter({hasText: 'Notice the opening.'}).waitFor();
+      assert.equal(await stories.locator('script').count(), 0);
+      for (let day = 0; day < 7; day++) await page.locator('#previous-date').click();
+      await page.locator('.schedule-card').filter({hasText: '10B-1'}).click();
+      assert.equal(await previous.locator('article').count(), 1);
+      assert.equal(await previous.getByText('Bring the letters.').count(), 0);
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('Full archive page, class selection, date-range restore, import undo and mobile layout passed.');
+    console.log('Archive, date-range restore, import undo and assigned notes passed at desktop and mobile widths.');
   } finally { await browser.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -24,6 +24,7 @@ const state = {
   enrollments: [],
   checklists: [],
   archivedMeetings: [],
+  archivedLessonNotes: null,
   mprArchiveEvidence: null,
   studentRecords: [],
   studentsReady: false,
@@ -212,6 +213,7 @@ function clearSession() {
   globalThis.MprDesk?.reset();
   globalThis.DashboardArchive?.reset();
   state.archivedMeetings = [];
+  state.archivedLessonNotes = null;
   state.mprArchiveEvidence = null;
   state.token = "";
   localStorage.removeItem(SESSION_STORAGE_KEY);
@@ -240,7 +242,7 @@ function handleError(error, target = "global") {
 }
 
 async function loadData() {
-  const data = await request("load", {token: state.token, includeMpr: true});
+  const data = await request("load", {token: state.token, includeMpr: true, includeArchivedLessonNotes: true});
   applyDashboardData(data, true);
 }
 
@@ -252,6 +254,7 @@ function applyDashboardData(data, includeMpr = false) {
     throw new Error("Student records are incomplete. Run setupDashboard and redeploy Apps Script.");
   }
   if (includeMpr) {
+    state.archivedLessonNotes = Array.isArray(data.archivedLessonNotes) ? data.archivedLessonNotes : null;
     state.mprArchiveEvidence = data.mprArchiveEvidence || null;
     globalThis.MprDesk?.load(data.mprRecords, data.mprError);
   }
@@ -653,6 +656,18 @@ function showLessonNotes(target, value) {
   else target.textContent = value || "";
 }
 
+function appendArchivedNoteFields(entry, note) {
+  for (const [label, value] of [["Logs", note.notes], ["Notes for next class", note.nextClassNotes]]) {
+    if (!value) continue;
+    const heading = document.createElement("strong");
+    heading.textContent = label;
+    const body = document.createElement("div");
+    body.className = "lesson-notes-content";
+    showLessonNotes(body, value);
+    entry.append(heading, body);
+  }
+}
+
 function readLessonNotes() {
   const safe = sanitizeLessonNotes($("#lesson-notes"));
   return safe.textContent.trim() ? LESSON_NOTES_HTML_START + safe.innerHTML + "</div>" : "";
@@ -850,8 +865,7 @@ async function checkRosterIds() {
   state.rosterAuditBusy = true;
   renderRosterAudit();
   try {
-    const data = await request("load", {token: state.token, includeMpr: true});
-    applyDashboardData(data, true);
+    await loadData();
     if (state.selectedClassId !== classId) return;
     state.rosterAudit = {classId, groupName: state.classes.find(item => item.id === classId)?.name || classId,
       rows: compareStudentSheetIds(state.students, state.enrollments, classId),
@@ -1156,11 +1170,12 @@ function renderPreviousNotes() {
   const list = $("#previous-notes-list");
   list.replaceChildren();
   if (!state.selectedClassId) return;
-  const previous = state.logs.filter(item => item.classId === state.selectedClassId && item.date < state.selectedDate)
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const previous = state.logs.concat(state.archivedLessonNotes || [])
+    .filter(item => item.classId === state.selectedClassId && item.date < state.selectedDate)
+    .sort((a, b) => b.date.localeCompare(a.date));
   $("#previous-records-hint").textContent = previous.length
     ? previous.length + (previous.length === 1 ? " saved lesson" : " saved lessons") + " · Latest: " +
-      formatDate(previous[previous.length - 1].date, {weekday: "short", month: "short", day: "numeric"})
+      formatDate(previous[0].date, {weekday: "short", month: "short", day: "numeric"})
     : "No saved lessons yet";
   if (!previous.length) {
     const empty = document.createElement("p");
@@ -1175,6 +1190,21 @@ function renderPreviousNotes() {
     const date = document.createElement("span");
     date.className = "previous-note-date";
     date.textContent = formatDate(item.date, {weekday: "short", month: "short", day: "numeric", year: "numeric"});
+    if (item.sourceClassName) {
+      const source = document.createElement("small");
+      source.className = "archived-note-source";
+      source.textContent = "Archived from " + item.sourceClassName;
+      entry.append(date, source);
+      if (item.lessonTitle) {
+        const title = document.createElement("h3");
+        title.className = "archived-note-title";
+        title.textContent = item.lessonTitle;
+        entry.append(title);
+      }
+      appendArchivedNoteFields(entry, item);
+      list.append(entry);
+      return;
+    }
     const notes = document.createElement("div");
     notes.className = "lesson-notes-content";
     showLessonNotes(notes, item.notes || "No notes added.");
@@ -1203,7 +1233,7 @@ function renderPreviousNotes() {
     entry.append(actions);
     list.append(entry);
   });
-  list.scrollTop = list.scrollHeight;
+  list.scrollTop = 0;
 }
 
 function appendLessonDetails(entry, item) {
@@ -1578,7 +1608,7 @@ $("#previous-attendance-button").addEventListener("click", openAttendanceHistory
 $("#previous-records").addEventListener("toggle", event => {
   if (event.currentTarget.open) {
     const list = $("#previous-notes-list");
-    list.scrollTop = list.scrollHeight;
+    list.scrollTop = 0;
   }
 });
 $("#attendance-history-older").addEventListener("click", () => {

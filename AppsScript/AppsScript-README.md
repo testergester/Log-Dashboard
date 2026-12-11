@@ -91,6 +91,12 @@ Use **Browse archive → Students** to select archived students directly under t
 
 Open **Upload timetable → Import history → Undo import** to review the changes made by a recorded import. Preview and confirm to apply the changes to Google Sheets. A saved receipt makes the same confirmation safe to retry. Where a preview identifies a newer conflicting record, leave that record archived or review the affected Sheet row before creating another preview.
 
+## Assign archived lesson notes
+
+Add [ArchiveNotes.gs](ArchiveNotes.gs) to the bound Apps Script project and deploy it with `AppsScript.gs`, `DashboardData.gs`, `DateRangeArchive.gs`, and `RestoreStore.gs` from the same release. The first assignment creates **Archived Lesson Note Links** using the existing Sheets v4 service. The archive supplies the original notes whenever the dashboard loads.
+
+Open **Archive → Browse archive → Logs → Assign lesson notes** in a complete archive. Set the inclusive date range, select the lessons and destination group, then preview and apply. A later lesson in the destination group shows the assigned notes under **Previous lesson notes** with their original class, date, and title. Return to **Assign lesson notes** to select a new destination or use **Remove link**.
+
 ## Monthly Performance Report update
 
 For an existing dashboard, open its Google Sheet and choose **Extensions → Apps Script**.

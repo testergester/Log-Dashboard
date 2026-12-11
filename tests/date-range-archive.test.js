@@ -39,12 +39,13 @@ function fixture() {
     Utilities, Sheets,
   });
   for (const name of ['AppsScript', 'Sheets', 'Validation', 'Mpr', 'Attendance', 'ClassesAndLogs', 'DashboardData', 'ArchiveMprModel',
-    'DateRangeArchive', 'RestoreStore', 'Restore', 'RestoreRecords', 'RestoreSchedule', 'TimetableImport']) {
+    'DateRangeArchive', 'RestoreStore', 'Restore', 'RestoreRecords', 'RestoreSchedule', 'TimetableImport', 'ArchiveNotes']) {
     vm.runInContext(backend(name), context, { filename: name });
   }
   Object.assign(context, {
     spreadsheet_: () => spreadsheet, today_: () => clock.slice(0, 10),
     timestamp_: () => clock, refreshWeeklyView_: () => {},
+    requireSession_: request => assert.equal(request.token, 'fixture'), response_: value => value,
   });
   const config = vm.runInContext('DASHBOARD', context);
   const log = (date, group = '8A') => [group, date, group, 'English', '09:00', '09:45', '1',
@@ -69,7 +70,12 @@ function fixture() {
     from: '2026-11-01', to: '2026-11-30', name: 'Before December', remove, ...options,
   } });
   const browse = (id, category, query) => context.archiveBrowser_({ id, category, query });
-  return { tabs, context, preview, browse, commit: (plan) => context.archiveCommit_(plan),
+  const action = (action, fields = {}) => {
+    const result = context.doPost({postData: {contents: JSON.stringify({action, token: 'fixture', ...fields})}});
+    if (!result.ok) throw new Error(result.error);
+    return JSON.parse(JSON.stringify(result.data));
+  };
+  return { tabs, context, preview, browse, action, commit: (plan) => context.archiveCommit_(plan),
     setClock(value) { clock = value; }, lostRestore() { restoreResponseLost = true; },
     archives: () => context.archiveBrowser_({}), committed: () => committed,
     verificationFailure: (value) => { verificationFailure = value; },
@@ -78,6 +84,110 @@ function fixture() {
     lostResponse: (value) => { lostResponse = value; },
   };
 }
+
+function noteFixture(remove = []) {
+  const f = fixture();
+  const {data: timetable} = f.tabs.get('Timetable');
+  timetable.push(['group-one', '10B-1', 'English', 1, '11:00', '11:45', '', true],
+    ['group-two', '10B-2', 'English', 1, '12:00', '12:45', '', true],
+    ['inactive-group', 'Inactive group', 'English', 1, '13:00', '13:45', '', false]);
+  const {data: logs} = f.tabs.get('LessonLogs');
+  const lesson = (id, name, date, notes, title, next) =>
+    [id, date, name, 'English', '10:00', '10:45', '2', notes, '', '', 'Lesson', 'Done', '', title, next];
+  logs.push(
+    lesson('class-b', '10B', '2026-10-31', 'Outside the archive', '', ''),
+    lesson('class-b', '10B', '2026-11-01', 'We compared two stories.', 'Stories', 'Review the characters.'),
+    lesson('class-b', '10B', '2026-11-12', 'Independent practice.', 'Practice', ''),
+    lesson('class-b', '10B', '2026-11-18', '  ', 'Title with no teaching notes', ''),
+    lesson('class-b', '10B', '2026-11-30', '', 'Writing', 'Bring the letters.'),
+    lesson('group-one', '10B-1', '2026-12-08', 'Current group notes.', 'Projects', ''));
+  const archive = f.commit(f.preview(remove));
+  return {...f, archive, list: () => f.action('archiveNoteChoices', {archiveId: archive.id}),
+    plan: (changes, dates = {}) => f.action('archiveNotePreview', {
+      archiveId: archive.id, from: '2026-11-01', to: '2026-11-30', changes, ...dates,
+    }),
+    apply: preview => f.action('archiveNoteCommit', preview),
+    load: () => f.action('load', {includeMpr: true, includeArchivedLessonNotes: true}),
+  };
+}
+
+test('assign selected dated whole-class notes from a snapshot and read the original notes on a fresh load', () => {
+  const f = noteFixture();
+  assert.equal(f.archive.restorable, false);
+  const originalTabs = [...f.tabs].map(([name, sheet]) => [name, structuredClone(sheet.data)]);
+  const choices = f.list();
+  assert.equal(choices.destinations.some(group => group.id === 'inactive-group'), false);
+  const source = choices.groups.find(group => group.name === '10B');
+  assert.equal(source.suggestedDestinationId, 'group-one');
+  assert.deepEqual(source.notes.map(note => [note.date, note.lessonTitle]), [
+    ['2026-11-01', 'Stories'], ['2026-11-12', 'Practice'], ['2026-11-30', 'Writing'],
+  ]);
+  const selection = [source.notes[0], source.notes[2]].map(note => [note.id, 'group-one']);
+  assert.throws(() => f.plan(selection, {from: '2026-11-02'}), /date range/);
+  assert.throws(() => f.plan([[source.notes[0].id, 'inactive-group']]), /active destination/);
+  assert.throws(() => f.plan([selection[0], [source.notes[2].id, 'group-two']]), /one destination per archived class/);
+  const preview = f.plan(selection);
+  assert.deepEqual(preview.entries.map(entry => [entry.className, entry.destination.name, entry.date, entry.status]), [
+    ['10B', '10B-1', '2026-11-01', 'assign'], ['10B', '10B-1', '2026-11-30', 'assign'],
+  ]);
+  assert.deepEqual(f.load().archivedLessonNotes, []);
+  assert.equal(f.apply(preview).changed, 2);
+  const fresh = f.load();
+  assert.deepEqual(fresh.archivedLessonNotes.map(note => [note.classId, note.sourceClassName, note.date,
+    note.lessonTitle, note.notes, note.nextClassNotes]), [
+    ['group-one', '10B', '2026-11-01', 'Stories', 'We compared two stories.', 'Review the characters.'],
+    ['group-one', '10B', '2026-11-30', 'Writing', '', 'Bring the letters.'],
+  ]);
+  assert.equal(fresh.logs.find(log => log.classId === 'group-one').notes, 'Current group notes.');
+  assert.equal(f.action('load').archivedLessonNotes, undefined);
+  for (const [name, original] of originalTabs) assert.deepEqual(structuredClone(f.tabs.get(name).data), original, name);
+});
+
+test('retries, moves and removal preserve one link and require a fresh preview after intervening changes', () => {
+  const f = noteFixture(['Logs']);
+  const note = f.list().groups.find(group => group.name === '10B').notes[0];
+  const assign = id => f.plan([[note.id, id]]);
+  const destinations = () => f.load().archivedLessonNotes.map(entry => entry.classId);
+  const staleFirstAssignment = assign('group-two');
+  const original = assign('group-one');
+  assert.equal(f.apply(original).changed, 1);
+  assert.equal(f.apply(original).changed, 0);
+  const repeated = assign('group-one');
+  assert.equal(repeated.entries[0].status, 'unchanged');
+  assert.equal(f.apply(repeated).changed, 0);
+  assert.deepEqual(destinations(), ['group-one']);
+
+  const move = assign('group-two');
+  assert.equal(move.entries[0].status, 'move');
+  assert.equal(move.entries[0].previous.name, '10B-1');
+  assert.equal(move.entries[0].destination.name, '10B-2');
+  assert.equal(f.apply(move).changed, 1);
+  assert.deepEqual(destinations(), ['group-two']);
+  assert.throws(() => f.apply(original), /after the preview/);
+
+  const remove = assign('');
+  assert.equal(remove.entries[0].status, 'remove');
+  assert.equal(remove.entries[0].previous.name, '10B-2');
+  assert.equal(f.apply(remove).changed, 1);
+  assert.deepEqual(destinations(), []);
+  assert.throws(() => f.apply(staleFirstAssignment), /after the preview/);
+  assert.equal(f.list().groups.find(group => group.name === '10B').notes[0].destination, null);
+  assert.ok(f.browse(f.archive.id, 'Logs', 'We compared two stories.').rows.some(row => row.includes('We compared two stories.')));
+});
+
+test('archives saved before the additional lesson detail columns can still supply their original Logs', () => {
+  const f = fixture();
+  f.tabs.get('LessonLogs').data.forEach(row => { row.length = 12; });
+  const archive = f.commit(f.preview());
+  const {groups: [group]} = f.action('archiveNoteChoices', {archiveId: archive.id});
+  const [note] = group.notes;
+  const preview = f.action('archiveNotePreview', {archiveId: archive.id, from: '2026-11-01', to: '2026-11-30', changes: [[note.id, '9A']]});
+  f.action('archiveNoteCommit', preview);
+  const {archivedLessonNotes: [linked]} = f.action('load', {includeArchivedLessonNotes: true});
+  assert.equal(linked.notes, '=a saved literal note');
+  assert.equal(linked.lessonTitle, '');
+  assert.equal(linked.nextClassNotes, '');
+});
 
 test('the archived copy always includes all categories and removal respects boundaries', () => {
   const f = fixture();

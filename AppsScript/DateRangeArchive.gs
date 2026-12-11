@@ -286,6 +286,12 @@ function archiveCatalog_(spreadsheet) {
   }).map(archiveMetadata_).filter(Boolean).sort(function(a, b) { return b.created.localeCompare(a.created); });
 }
 
+function archiveBrowseRows_(spreadsheet, meta) {
+  if (!meta.outputRows) return [];
+  return spreadsheet.getSheetByName(meta.sheet)
+    .getRange(DATE_RANGE_ARCHIVE.firstRecord, 1, meta.outputRows, meta.width).getDisplayValues();
+}
+
 function archiveBrowser_(request) {
   const spreadsheet = spreadsheet_();
   const catalog = archiveCatalog_(spreadsheet);
@@ -293,8 +299,7 @@ function archiveBrowser_(request) {
   const meta = catalog.find(function(entry) { return entry.id === archiveId_(request.id); });
   if (!meta || meta.status !== 'Complete') throw new Error('This archive is not ready to browse.');
   if (!DATE_RANGE_ARCHIVE.sections.includes(request.category)) throw new Error('Choose an archive category.');
-  const sheet = spreadsheet.getSheetByName(meta.sheet);
-  const values = meta.outputRows ? sheet.getRange(DATE_RANGE_ARCHIVE.firstRecord, 1, meta.outputRows, meta.width).getDisplayValues() : [];
+  const values = archiveBrowseRows_(spreadsheet, meta);
   const studentGroups = request.category === 'Students' ? archiveStudentGroups_(values, meta.headers || {}) : undefined;
   const names = Object.create(null);
   values.forEach(function(row) {
