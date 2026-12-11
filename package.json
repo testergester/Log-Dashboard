@@ -1,0 +1,10 @@
+{
+  "name": "log-dashboard",
+  "private": true,
+  "scripts": {
+    "test": "node --test \"tests/!(*-browser).test.js\" tests/date-range-archive-browser.test.js"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}
