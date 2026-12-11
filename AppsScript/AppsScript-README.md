@@ -27,6 +27,40 @@ In the release checkout, use Node 24 and npm. Install the test dependencies with
 
 With the commit to publish checked out and a clean tracked working tree, run `git push origin main`. The hook runs the same `npm test` command as GitHub Actions and blocks the push if it fails. If a required check cannot run, get the release owner's explicit approval before shipping with that check outstanding.
 
+## Release verification
+
+Before deploying changes to Apps Script archive or restore behavior, run the [synthetic receipt and retry rehearsal](../tests/manual/restore-receipt.gs). Keep the receipt and row counts from the execution log.
+
+Record the evidence in the final release handoff.
+
+1. **GitHub commit and checks.** From the release checkout, set `release_commit=$(git rev-parse HEAD)` before pushing. After the push, compare it with `git ls-remote origin refs/heads/main`. In GitHub Actions, open **Archive acceptance checks** for that SHA and record the run link, result, and any skipped checks.
+2. **Apps Script version.** Open **Deploy → Manage deployments** and select the existing web app. Read the active version and match its URL to the one the dashboard uses. Record the version for a backend deployment, or mark the backend as an existing deployment for a frontend-only release.
+3. **Live Pages update.** Check the Pages deployment for the release commit. Then run the comparison below for `index.html` and each changed frontend asset. If a deployment or asset is still pending, report it as pending and check again after publication.
+4. **Approved skips.** Record each skipped required check, the reason, and the release owner's explicit approval. Record `None` when all required checks ran. A failed check blocks release.
+
+Verify live files against the committed bytes using a fresh URL. Set `asset` to the path relative to the repository root.
+
+```sh
+asset=index.html
+(
+  download=$(mktemp) || exit 1
+  trap 'rm -f "$download"' EXIT
+  expected=$(git rev-parse --verify "$release_commit:$asset") || exit 1
+  curl -fsSL -H 'Cache-Control: no-cache' \
+    "https://testergester.github.io/Log-Dashboard/$asset?release=$release_commit-$(date +%s)" \
+    -o "$download" || exit 1
+  actual=$(git hash-object --no-filters "$download") || exit 1
+  if [ "$actual" = "$expected" ]; then
+    printf 'Pages verified: %s matches %s\n' "$asset" "$release_commit"
+  else
+    printf 'Pages differs: %s does not match %s\n' "$asset" "$release_commit" >&2
+    exit 1
+  fi
+)
+```
+
+For browser checks, capture the version, deployment result, or relevant log lines first. Expand to a full page when those details leave the result unclear.
+
 ## Timetable import and shifts
 
 Set `DEEPSEEK_API_KEY` in **Project Settings → Script properties**. The importer sends extracted timetable text to DeepSeek when the teacher chooses a file or presses **Read Pasted Schedule**. JSON files already in slot format can go straight to review. PDF and image processing runs in the browser. OCR loads its recognition engine and English, Russian and Uzbek language files from the dashboard on first use.
