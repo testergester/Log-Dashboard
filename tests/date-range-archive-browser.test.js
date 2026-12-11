@@ -15,6 +15,7 @@ const { chromium } = require('playwright');
       let archive;
       let firstCommit = true;
       const classes = [{id: '8A', name: '8A', active: true, weekday: 1, start: '09:00', end: '09:45'}];
+      const students = [{id: 's1', name: 'Student One', group: '8A'}, {id: 's2', name: 'Student Two', group: '8A'}];
       await page.addInitScript(() => localStorage.setItem('teaching-dashboard-session', 'fixture'));
       await page.route('http://localhost/**', (route) => {
         const file = new URL(route.request().url()).pathname.slice(1) || 'index.html';
@@ -59,17 +60,25 @@ const { chromium } = require('playwright');
           const old = {id: '8A', name: '8A'};
           data = {name: 'November rollover', from: '2026-11-01', to: '2026-11-30', created: '2026-12-01',
             current: [{id: '9A', name: '9A'}], groups: [old], scheduled: [old],
-            students: [{id: 's1', name: 'Student One', group: '8A'}, {id: 's2', name: 'Student Two', group: '8A'}],
+            students,
             slots: [{id: '2:0', label: '8A Monday 09:00'}],
             meetings: [{id: '["8A","2026-11-30"]', date: '2026-11-30', className: '8A'}], mpr: ['lesson|8A|2026-11-30']};
         } else if (request.action === 'restoreImportHistory') {
           data = [{id: 'import-fixture', created: '2026-12-02', count: 3, undone: false}];
         } else if (request.action === 'restorePreview') {
           const conflict = request.kind === 'Archive' && request.options.mode === 'history' && request.options.meetings === null && !request.options.excluded.length;
+          const {mode, students: selected, history} = request.options || {};
+          const changes = mode === 'students' ? selected.map(([id, destination]) => {
+            const {name} = students.find(student => student.id === id);
+            return {action: 'Restore student', tab: 'Students', record: `${name} · ${id} → ${destination}-${id} · ${destination}`};
+          }) : [];
+          if (mode !== 'students' || history) {
+            changes.push({action: 'Restore', tab: 'LessonLogs', record: '8A · 2026-11-30'});
+          }
           data = {id: 'restore-fixture', source: request.source, kind: request.kind, options: request.options,
             timestamp: '2026-12-03 08:00:00', digest: 'test-digest', canCommit: !conflict,
             conflicts: conflict ? [{key: 'a-conflict', message: 'This lesson already has a different log.', skippable: true}] : [],
-            changes: [{action: 'Restore', tab: 'LessonLogs', record: '8A · 2026-11-30'}]};
+            changes};
         } else if (request.action === 'restoreCommit') {
           assert.equal(request.digest, 'test-digest');
           data = {changed: 1, warning: ''};
@@ -140,6 +149,10 @@ const { chromium } = require('playwright');
       await selectedStudents.getByRole('button', {name: 'Confirm restore'}).waitFor();
       assert.deepEqual(actions.filter(req => req.action === 'restorePreview').at(-1).options.students, [['s1', '9A']]);
       assert.equal(actions.filter(req => req.action === 'restorePreview').at(-1).options.history, false);
+      await selectedStudents.getByText('Students · 1 restore student', {exact: true}).click();
+      assert.deepEqual(await selectedStudents.getByRole('listitem').allTextContents(), [
+        'Restore student · Student One · s1 → 9A-s1 · 9A',
+      ]);
       await dialog.getByRole('button', {name: 'Back to Students'}).click();
       assert.equal(await dialog.getByRole('checkbox', {name: 'Student One · s1'}).isChecked(), true);
       await dialog.getByRole('button', {name: 'Logs', exact: true}).click();
