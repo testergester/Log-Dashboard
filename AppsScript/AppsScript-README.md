@@ -21,6 +21,12 @@ The backend is split across these `.gs` files. Put **all of them in the same Goo
 
 Apps Script shares top-level functions across script files in one project, so no imports or build step are needed. After updating the project, run `setupDashboard()` and deploy a new web app version.
 
+## Direct pushes to main
+
+In the release checkout, use Node 24 and npm. Install the test dependencies with `npm ci` and the browser with `npx playwright install chromium`. Run `git config --local core.hooksPath .githooks` once per checkout to enable the release check.
+
+With the commit to publish checked out and a clean tracked working tree, run `git push origin main`. The hook runs the same `npm test` command as GitHub Actions and blocks the push if it fails. If a required check cannot run, get the release owner's explicit approval before shipping with that check outstanding.
+
 ## Timetable import and shifts
 
 Set `DEEPSEEK_API_KEY` in **Project Settings → Script properties**. The importer sends extracted timetable text to DeepSeek when the teacher chooses a file or presses **Read Pasted Schedule**. JSON files already in slot format can go straight to review. PDF and image processing runs in the browser. OCR loads its recognition engine and English, Russian and Uzbek language files from the dashboard on first use.

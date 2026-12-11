@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+
+release_commit=
+while read -r local_ref local_oid remote_ref remote_oid; do
+  if [ "$remote_ref" = refs/heads/main ] && [ "$local_ref" != '(delete)' ]; then
+    release_commit=$local_oid
+  fi
+done
+[ -n "$release_commit" ] || exit 0
+
+check_checkout() {
+  checkout_commit=$(git rev-parse HEAD)
+  tracked_changes=$(git status --porcelain --untracked-files=no)
+  if [ "$checkout_commit" != "$release_commit" ] || [ -n "$tracked_changes" ]; then
+    printf '%s\n' 'Push blocked. Check out the commit being pushed to main with a clean tracked working tree.' >&2
+    exit 1
+  fi
+}
+
+check_checkout
+printf '%s\n' 'Running GitHub Actions checks for the main push (npm test).'
+if ! npm test; then
+  printf '%s\n' 'Push blocked. The required checks did not pass.' >&2
+  exit 1
+fi
+check_checkout
