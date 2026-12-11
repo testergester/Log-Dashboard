@@ -85,8 +85,15 @@ function loadDashboard_(includeMpr, includeArchivedLessonNotes) {
     archive.marks = (archive.marks || []).map(currentMark);
     archive.students = archive.students.map(function(student) { return Object.assign({}, student, {id: studentId(student.id)}); });
   }
-  return {archivedMeetings: archive.closed, archivedLessonNotes: includeArchivedLessonNotes && typeof assignedArchiveNotes_ === 'function'
-    ? assignedArchiveNotes_(spreadsheet, classes) : undefined,
+  let archivedLessonNotes, archivedLessonNotesError;
+  if (includeArchivedLessonNotes && typeof assignedArchiveNotes_ === 'function') {
+    try {
+      archivedLessonNotes = assignedArchiveNotes_(spreadsheet, classes);
+    } catch (error) {
+      archivedLessonNotesError = 'Could not load assigned archive notes. Reload to try again.';
+    }
+  }
+  return {archivedMeetings: archive.closed, archivedLessonNotes: archivedLessonNotes, archivedLessonNotesError: archivedLessonNotesError,
     mprArchiveEvidence: includeMpr ? archive : undefined, mprRecords: mprRecords, mprError: mprError, classes: classes, logs: logs, students: students, archivedStudents: archivedStudents, enrollments: enrollments,
     studentIdLinks: Array.from(studentLinks, function(link) { return [link[0], studentId(link[0])]; }),
     checklists: checklists, studentRecords: studentRecords, attendanceStorage: 'json-v1',

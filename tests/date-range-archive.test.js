@@ -9,12 +9,16 @@ const backend = (name) => fs.readFileSync(path.join(__dirname, '..', 'AppsScript
 
 function fixture() {
   let verificationFailure = false, removalFailure = false, lostResponse = false, modifiedDuringCopy = false;
-  let committed = 0, restoreResponseLost = false, clock = '2026-12-01 12:00:00';
+  let committed = 0, restoreResponseLost = false, failArchiveNotesRead = false, clock = '2026-12-01 12:00:00';
   const archiveCompletion = (requests, findId) => requests.some(request =>
     request.updateCells?.start.rowIndex === 0 && findId(request.updateCells.start.sheetId)?.getName().startsWith('Archive '));
   const {tabs, book: spreadsheet, add, Sheets, Utilities} = fixtureSheets({
     display(name, y, x) {
       if (verificationFailure && name.startsWith('Archive ') && y === 3 && x === 1) return 'Corrupted';
+      if (failArchiveNotesRead && name === 'Archived Lesson Note Links') {
+        failArchiveNotesRead = false;
+        throw new Error('Sheets service temporarily unavailable');
+      }
     },
     valuesUpdated() {
       if (modifiedDuringCopy) tabs.get('LessonLogs').data[1][7] = 'Edited during the copy';
@@ -77,6 +81,7 @@ function fixture() {
   };
   return { tabs, context, preview, browse, action, commit: (plan) => context.archiveCommit_(plan),
     setClock(value) { clock = value; }, lostRestore() { restoreResponseLost = true; },
+    failNextArchiveNotesRead() { failArchiveNotesRead = true; },
     archives: () => context.archiveBrowser_({}), committed: () => committed,
     verificationFailure: (value) => { verificationFailure = value; },
     removalFailure: (value) => { removalFailure = value; },
@@ -127,8 +132,8 @@ test('assign selected dated whole-class notes from a snapshot and read the origi
   assert.throws(() => f.plan([[source.notes[0].id, 'inactive-group']]), /active destination/);
   assert.throws(() => f.plan([selection[0], [source.notes[2].id, 'group-two']]), /one destination per archived class/);
   const preview = f.plan(selection);
-  assert.deepEqual(preview.entries.map(entry => [entry.className, entry.destination.name, entry.date, entry.status]), [
-    ['10B', '10B-1', '2026-11-01', 'assign'], ['10B', '10B-1', '2026-11-30', 'assign'],
+  assert.deepEqual(preview.entries.map(entry => [entry.classId, entry.className, entry.destination.name, entry.date, entry.status]), [
+    ['class-b', '10B', '10B-1', '2026-11-01', 'assign'], ['class-b', '10B', '10B-1', '2026-11-30', 'assign'],
   ]);
   assert.deepEqual(f.load().archivedLessonNotes, []);
   assert.equal(f.apply(preview).changed, 2);
@@ -141,6 +146,65 @@ test('assign selected dated whole-class notes from a snapshot and read the origi
   assert.equal(fresh.logs.find(log => log.classId === 'group-one').notes, 'Current group notes.');
   assert.equal(f.action('load').archivedLessonNotes, undefined);
   for (const [name, original] of originalTabs) assert.deepEqual(structuredClone(f.tabs.get(name).data), original, name);
+});
+
+test('malformed archive note links do not block ordinary dashboard records or a restore refresh', () => {
+  const f = noteFixture(['Logs']);
+  const note = f.list().groups.find(group => group.name === '10B').notes[0];
+  f.apply(f.plan([[note.id, 'group-one']]));
+  const links = f.tabs.get('Archived Lesson Note Links').data;
+  links.push([...links[1]]);
+
+  const dashboard = f.load();
+  assert.equal(dashboard.archivedLessonNotes, undefined);
+  assert.match(dashboard.archivedLessonNotesError, /could not load assigned archive notes/i);
+  assert.equal(dashboard.logs.find(log => log.classId === 'group-one').notes, 'Current group notes.');
+  assert.ok(dashboard.classes.some(group => group.id === 'group-one'));
+  assert.equal(f.action('load').archivedLessonNotesError, undefined);
+  assert.throws(() => f.list(), /duplicate or incomplete rows/);
+
+  const restore = f.action('restorePreview', {kind: 'Archive', source: f.archive.id, options: {mode: 'history'}});
+  assert.ok(restore.canCommit);
+  f.action('restoreCommit', restore);
+  const refreshed = f.load();
+  assert.equal(refreshed.logs.find(log => log.classId === 'class-b' && log.date === note.date).notes, note.notes);
+  assert.match(refreshed.archivedLessonNotesError, /could not load assigned archive notes/i);
+
+  links.pop();
+  const recovered = f.load();
+  assert.equal(recovered.archivedLessonNotesError, undefined);
+  assert.deepEqual(recovered.archivedLessonNotes.map(entry => entry.notes), [note.notes]);
+});
+
+test('a transient archive note read leaves ordinary notes available and the next refresh recovers', () => {
+  const f = noteFixture();
+  const note = f.list().groups.find(group => group.name === '10B').notes[0];
+  f.apply(f.plan([[note.id, 'group-one']]));
+  f.failNextArchiveNotesRead();
+
+  const failed = f.load();
+  assert.equal(failed.archivedLessonNotes, undefined);
+  assert.match(failed.archivedLessonNotesError, /reload to try again/i);
+  assert.equal(failed.logs.find(log => log.classId === 'group-one').notes, 'Current group notes.');
+  const recovered = f.load();
+  assert.equal(recovered.archivedLessonNotesError, undefined);
+  assert.deepEqual(recovered.archivedLessonNotes.map(entry => entry.notes), [note.notes]);
+});
+
+test('a later retired timetable meeting does not hide the active destination for the same group', () => {
+  const f = noteFixture();
+  f.tabs.get('Timetable').data.push(['group-one', 'Former 10B-1', 'English', 2, '11:00', '11:45', '', false]);
+
+  const choices = f.list();
+  assert.deepEqual(choices.destinations.filter(group => group.id === 'group-one'), [
+    {id: 'group-one', name: '10B-1', active: true},
+  ]);
+  const group = choices.groups.find(group => group.name === '10B');
+  assert.equal(group.suggestedDestinationId, 'group-one');
+  const preview = f.plan([[group.notes[0].id, 'group-one']]);
+  assert.deepEqual(preview.entries[0].destination, {id: 'group-one', name: '10B-1'});
+  assert.equal(f.apply(preview).changed, 1);
+  assert.deepEqual(f.load().archivedLessonNotes.map(note => note.classId), ['group-one']);
 });
 
 test('retries, moves and removal preserve one link and require a fresh preview after intervening changes', () => {

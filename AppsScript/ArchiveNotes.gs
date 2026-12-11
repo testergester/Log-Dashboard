@@ -54,9 +54,13 @@ function archiveNoteLinks_(book) {
 }
 
 function archiveNoteClasses_(book) {
-  return new Map(timetableRows_(book.getSheetByName(DASHBOARD.timetable)).filter(function(row) { return row[0]; }).map(function(row) {
-    return [row[0], {id: row[0], name: row[1] || row[0], active: String(row[7]).toLowerCase() !== 'false'}];
-  }));
+  const classes = new Map();
+  timetableRows_(book.getSheetByName(DASHBOARD.timetable)).forEach(function(row) {
+    const id = row[0], active = String(row[7]).toLowerCase() !== 'false';
+    if (!id || (!active && classes.get(id)?.active)) return;
+    classes.set(id, {id: id, name: row[1] || id, active: active});
+  });
+  return classes;
 }
 
 function archiveNoteDestination_(classes, id) {
@@ -119,7 +123,7 @@ function archiveNotePlan_(book, request, revision) {
     const current = store.links.get(archive.id + ':' + note.id);
     const previousId = current?.destinationId || '';
     const status = destinationId === previousId ? 'unchanged' : !destinationId ? 'remove' : previousId ? 'move' : 'assign';
-    entries.push({id: note.id, className: note.className, date: note.date, lessonTitle: note.lessonTitle,
+    entries.push({id: note.id, classId: note.classId, className: note.className, date: note.date, lessonTitle: note.lessonTitle,
       destination: archiveNoteDestination_(classes, destinationId), previous: archiveNoteDestination_(classes, previousId),
       status: status, current: current});
   }

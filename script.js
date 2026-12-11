@@ -25,6 +25,7 @@ const state = {
   checklists: [],
   archivedMeetings: [],
   archivedLessonNotes: null,
+  archivedLessonNotesError: "",
   mprArchiveEvidence: null,
   studentRecords: [],
   studentsReady: false,
@@ -166,6 +167,11 @@ async function request(action, fields = {}) {
 
 async function sendRequest(action, fields, requestId) {
   if (!state.endpoint) throw new Error("Add your Apps Script URL first.");
+  const body = JSON.stringify({action, ...fields, requestId});
+  // Apps Script checks the serialized request length before parsing it.
+  if (body.length > 50000 && (action === "archiveNotePreview" || action === "archiveNoteCommit")) {
+    throw new Error("This note assignment is too large. Shorten the date range or select fewer notes.");
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ["archiveCommit", "extractTimetable", "replaceTimetable", "restorePreview", "restoreCommit"].includes(action) ? 180000 : 30000);
   let response;
@@ -173,7 +179,7 @@ async function sendRequest(action, fields, requestId) {
     response = await fetch(state.endpoint, {
       method: "POST",
       headers: {"Content-Type": "text/plain;charset=utf-8"},
-      body: JSON.stringify({action, ...fields, requestId}),
+      body,
       redirect: "follow",
       cache: "no-store",
       signal: controller.signal
@@ -214,6 +220,7 @@ function clearSession() {
   globalThis.DashboardArchive?.reset();
   state.archivedMeetings = [];
   state.archivedLessonNotes = null;
+  state.archivedLessonNotesError = "";
   state.mprArchiveEvidence = null;
   state.token = "";
   localStorage.removeItem(SESSION_STORAGE_KEY);
@@ -241,9 +248,9 @@ function handleError(error, target = "global") {
   else setNotice(error.message, true);
 }
 
-async function loadData() {
+async function loadData(shouldApply = () => true) {
   const data = await request("load", {token: state.token, includeMpr: true, includeArchivedLessonNotes: true});
-  applyDashboardData(data, true);
+  if (shouldApply()) applyDashboardData(data, true);
 }
 
 function applyDashboardData(data, includeMpr = false) {
@@ -255,6 +262,7 @@ function applyDashboardData(data, includeMpr = false) {
   }
   if (includeMpr) {
     state.archivedLessonNotes = Array.isArray(data.archivedLessonNotes) ? data.archivedLessonNotes : null;
+    state.archivedLessonNotesError = data.archivedLessonNotesError || "";
     state.mprArchiveEvidence = data.mprArchiveEvidence || null;
     globalThis.MprDesk?.load(data.mprRecords, data.mprError);
   }
@@ -1176,8 +1184,13 @@ function renderPreviousNotes() {
   $("#previous-records-hint").textContent = previous.length
     ? previous.length + (previous.length === 1 ? " saved lesson" : " saved lessons") + " · Latest: " +
       formatDate(previous[0].date, {weekday: "short", month: "short", day: "numeric"})
-    : "No saved lessons yet";
-  if (!previous.length) {
+    : state.archivedLessonNotesError ? "Archived notes unavailable" : "No saved lessons yet";
+  if (state.archivedLessonNotesError) {
+    const error = document.createElement("p");
+    error.className = "dialog-error";
+    error.textContent = state.archivedLessonNotesError;
+    list.append(error);
+  } else if (!previous.length) {
     const empty = document.createElement("p");
     empty.className = "previous-notes-empty";
     empty.textContent = "No earlier records for this group yet.";

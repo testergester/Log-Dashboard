@@ -14,8 +14,12 @@ const { chromium } = require('playwright');
       const actions = [];
       let archive;
       let firstCommit = true;
+      let failArchivedNotesRead = false;
+      let showLargeNoteSelection = false;
+      const archivedNotesError = 'Could not load assigned archive notes. Reload to try again.';
       const classes = [{id: '8A', name: '8A', active: true, weekday: 1, start: '09:00', end: '09:45'},
-        {id: '10B-1', name: '10B-1', active: true, weekday: 1, start: '10:00', end: '10:45'}];
+        {id: 'group-one', name: '10B-1', active: true, weekday: 1, start: '10:00', end: '10:45'},
+        {id: 'group-two', name: '10B-1', active: false, weekday: 2, start: '10:00', end: '10:45'}];
       const students = [{id: 's1', name: 'Student One', group: '8A'}, {id: 's2', name: 'Student Two', group: '8A'}];
       const archivedNotes = [
         {id: 'outside', date: '2026-11-01', lessonTitle: 'Introductions', notes: 'Outside the chosen dates.'},
@@ -24,7 +28,7 @@ const { chromium } = require('playwright');
         {id: 'skip', date: '2026-11-12', lessonTitle: 'Independent practice', notes: 'Leave this practice archived.'},
         {id: 'latest', date: '2026-11-30', lessonTitle: 'Letters', nextClassNotes: 'Bring the letters.'},
       ];
-      const assignments = new Set();
+      const assignments = new Map();
       await page.clock.setFixedTime(new Date('2026-12-07T03:00:00Z'));
       await page.addInitScript(() => localStorage.setItem('teaching-dashboard-session', 'fixture'));
       await page.route('http://localhost/**', (route) => {
@@ -37,10 +41,11 @@ const { chromium } = require('playwright');
         actions.push(request);
         let data;
         if (request.action === 'load') {
-          data = {classes, logs: [{classId: '10B-1', date: '2026-12-01', notes: 'Group project wrap-up.'}], students: [],
+          data = {classes, logs: [{classId: 'group-one', date: '2026-12-01', notes: 'Group project wrap-up.'}], students: [],
             enrollments: [], checklists: [], studentRecords: [], mprRecords: [],
-            archivedLessonNotes: request.includeArchivedLessonNotes ? archivedNotes.filter(note => assignments.has(note.id)).map(note =>
-              ({...note, archiveId: archive.id, classId: '10B-1', sourceClassName: '10B'})) : undefined,
+            archivedLessonNotesError: request.includeArchivedLessonNotes && failArchivedNotesRead ? archivedNotesError : undefined,
+            archivedLessonNotes: request.includeArchivedLessonNotes && !failArchivedNotesRead ? archivedNotes.filter(note => assignments.has(note.id)).map(note =>
+              ({...note, archiveId: archive.id, classId: assignments.get(note.id), sourceClassName: '10B'})) : undefined,
             archivedMeetings: archive ? [{classId: '8A', date: '2026-11-30', archiveId: archive.id}] : []};
         } else if (request.action === 'archiveBrowse' && !request.id) {
           data = archive ? [archive] : [];
@@ -97,18 +102,29 @@ const { chromium } = require('playwright');
           data = {changed: 1, warning: ''};
         } else if (request.action === 'archiveNoteChoices') {
           assert.equal(request.archiveId, archive.id);
-          data = {groups: [{id: '10B', name: '10B', suggestedDestinationId: '10B-1', notes: archivedNotes}], destinations: classes};
+          const notes = archivedNotes.map(note => ({...note, destination: classes.find(group => group.id === assignments.get(note.id))}));
+          if (showLargeNoteSelection) notes.push(...Array.from({length: 900}, (_, index) => ({
+            id: String(index).padStart(43, '0'), date: '2026-11-10', lessonTitle: `Fixture lesson ${index + 1}`, notes: 'Example note.',
+          })));
+          const destinations = classes.filter(group => group.active);
+          const suggestedDestinationId = destinations.some(group => group.id === 'group-two') ? '' : 'group-one';
+          data = {groups: [{id: 'class-b', name: '10B', suggestedDestinationId, notes}], destinations};
         } else if (request.action === 'archiveNotePreview') {
+          if (route.request().postData().length > 50000) {
+            return route.fulfill({json: {ok: false, error: 'Request is too large.'}});
+          }
           const {archiveId, from, to, changes} = request;
           assert.equal(archiveId, archive.id);
           assert.deepEqual({from, to}, {from: '2026-11-03', to: '2026-11-30'});
-          assert.deepEqual(changes, [['early', '10B-1'], ['latest', '10B-1']]);
+          assert.deepEqual(changes, assignments.size ? [['early', 'group-two']] : [['early', 'group-one'], ['latest', 'group-one']]);
           const entries = changes.map(([id, destination]) => ({...archivedNotes.find(note => note.id === id),
-            className: '10B', destination: classes.find(group => group.id === destination), status: 'assign'}));
+            classId: 'class-b', className: '10B', destination: classes.find(group => group.id === destination),
+            previous: classes.find(group => group.id === assignments.get(id)), status: assignments.has(id) ? 'move' : 'assign'}));
           data = {archiveId, from, to, changes, revision: 'note-preview-fixture', digest: 'confirmed-note-selection', entries};
         } else if (request.action === 'archiveNoteCommit') {
           assert.equal(request.digest, 'confirmed-note-selection');
-          request.changes.forEach(([id]) => assignments.add(id));
+          request.changes.forEach(([id, destination]) => assignments.set(id, destination));
+          classes.find(group => group.id === 'group-two').active = true;
           data = {changed: assignments.size};
         } else {
           throw new Error('Unexpected request ' + request.action);
@@ -265,6 +281,18 @@ const { chromium } = require('playwright');
       await page.keyboard.press('Escape');
       await page.locator('#archive-open').click();
       await dialog.getByRole('button', {name: 'Browse archive'}).click();
+      if (width === 1084) {
+        showLargeNoteSelection = true;
+        await dialog.getByRole('button', {name: 'Assign lesson notes'}).click();
+        const all = dialog.getByRole('checkbox', {name: 'Select all notes in 10B · class-b'});
+        await all.check();
+        await dialog.getByRole('button', {name: 'Preview assignment'}).click();
+        await dialog.getByText(/shorten the date range or select fewer notes/i).waitFor();
+        assert.equal(await all.isChecked(), true);
+        assert.equal(actions.some(req => req.action === 'archiveNotePreview'), false);
+        showLargeNoteSelection = false;
+        await dialog.getByRole('button', {name: 'Back to Logs'}).click();
+      }
       await dialog.getByRole('button', {name: 'Assign lesson notes'}).click();
       await dialog.getByLabel('From', {exact: true}).fill('2026-11-03');
       await dialog.getByLabel('To', {exact: true}).fill('2026-11-30');
@@ -273,17 +301,17 @@ const { chromium } = require('playwright');
       await archivedStory.getByText('Read note', {exact: true}).click();
       await archivedStory.getByText('Notice the opening.').waitFor();
       await archivedStory.getByText('Bring a story.').waitFor();
-      const allNotes = dialog.getByRole('checkbox', {name: 'Select all notes in 10B'});
+      const allNotes = dialog.getByRole('checkbox', {name: 'Select all notes in 10B · class-b'});
       await allNotes.check();
       await dialog.getByRole('checkbox', {name: '2026-11-12 · Independent practice'}).uncheck();
       assert.equal(await allNotes.evaluate(input => input.indeterminate), true);
-      const destination = dialog.getByLabel('Assign 10B to', {exact: true});
-      assert.equal(await destination.inputValue(), '10B-1');
+      const destination = dialog.getByLabel('Assign 10B · class-b to', {exact: true});
+      assert.equal(await destination.inputValue(), 'group-one');
       await destination.selectOption('8A');
-      await destination.selectOption('10B-1');
+      await destination.selectOption('group-one');
       await dialog.getByRole('button', {name: 'Preview assignment'}).click();
       const notePreview = dialog.getByRole('region', {name: 'Preview note assignment'});
-      await notePreview.getByText('10B → 10B-1', {exact: true}).first().waitFor();
+      await notePreview.getByText('10B · class-b → 10B-1 · group-one', {exact: true}).first().waitFor();
       await notePreview.getByText('2026-11-03 · Stories').waitFor();
       await notePreview.getByText('2026-11-30 · Letters').waitFor();
       assert.equal(await notePreview.getByText(/Independent practice/).count(), 0);
@@ -291,6 +319,12 @@ const { chromium } = require('playwright');
       assert.equal(actions.some(req => req.action === 'archiveNoteCommit'), false);
       await notePreview.getByRole('button', {name: 'Apply assignment'}).click();
       await dialog.getByText('Lesson note assignments saved.').waitFor();
+      await archivedStory.getByText('Assigned to 10B-1 · group-one', {exact: true}).waitFor();
+      await archivedStory.getByRole('checkbox').check();
+      await destination.selectOption('group-two');
+      await dialog.getByRole('button', {name: 'Preview assignment'}).click();
+      await notePreview.getByText('10B · class-b → 10B-1 · group-two', {exact: true}).waitFor();
+      await notePreview.getByText('Move from 10B-1 · group-one to 10B-1 · group-two', {exact: true}).waitFor();
       await dialog.getByRole('link', {name: 'Back to dashboard'}).click();
       await page.reload();
       await page.locator('.schedule-card').filter({hasText: '10B-1'}).click();
@@ -311,6 +345,33 @@ const { chromium } = require('playwright');
       await page.locator('.schedule-card').filter({hasText: '10B-1'}).click();
       assert.equal(await previous.locator('article').count(), 1);
       assert.equal(await previous.getByText('Bring the letters.').count(), 0);
+
+      failArchivedNotesRead = true;
+      await page.reload();
+      await page.locator('.schedule-card').filter({hasText: '10B-1'}).click();
+      if (width < 700) await page.getByRole('button', {name: 'Previous lesson', exact: true}).click();
+      else await page.locator('#previous-records > summary').press('Enter');
+      await previous.getByText('Group project wrap-up.').waitFor();
+      await previous.getByText(archivedNotesError).waitFor();
+      assert.equal(await previous.getByText('Bring the letters.').count(), 0);
+      assert.equal(await page.locator('#global-notice').isVisible(), false);
+      await page.locator('#archive-open').click();
+      await dialog.getByRole('button', {name: 'Browse archive'}).click();
+      await dialog.getByText(archivedNotesError).waitFor();
+      await dialog.getByRole('button', {name: 'Assign lesson notes'}).waitFor();
+      await dialog.getByRole('button', {name: 'Select logs to restore'}).waitFor();
+      await dialog.getByRole('button', {name: 'Students', exact: true}).click();
+      await dialog.getByRole('checkbox', {name: 'Select all students in 8A'}).waitFor();
+      assert.equal(await dialog.getByText(archivedNotesError).isVisible(), false);
+      await dialog.getByRole('link', {name: 'Back to dashboard'}).click();
+
+      failArchivedNotesRead = false;
+      await page.reload();
+      await page.locator('.schedule-card').filter({hasText: '10B-1'}).click();
+      if (width < 700) await page.getByRole('button', {name: 'Previous lesson', exact: true}).click();
+      else await page.locator('#previous-records > summary').press('Enter');
+      await previous.getByText('Bring the letters.').waitFor();
+      assert.equal(await previous.getByText(archivedNotesError).count(), 0);
       assert.deepEqual(errors, []);
       await page.close();
     }

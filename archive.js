@@ -314,10 +314,15 @@ globalThis.DashboardArchive = (() => {
       else {
         const tools = [];
         if (meta.restorable) tools.push(button("Select " + categoryName + " to restore", () => openCategoryRestore(id, category, results), true));
-        if (category === "Logs" && state.archivedLessonNotes !== null) {
+        if (category === "Logs" && (state.archivedLessonNotes !== null || state.archivedLessonNotesError)) {
           tools.push(button("Assign lesson notes", () => openNoteAssignments(meta, () => browse(id, category, offset, query))));
         }
         if (tools.length) results.append(actions(...tools));
+        if (category === "Logs" && state.archivedLessonNotesError) {
+          const error = element("p", state.archivedLessonNotesError);
+          error.className = "dialog-error";
+          results.append(error);
+        }
       }
       const records = grouped ? element("details") : results;
       if (grouped) {
@@ -372,6 +377,7 @@ globalThis.DashboardArchive = (() => {
     const validRange = () => from.validity.valid && to.validity.valid && from.value <= to.value;
     const contains = note => note.date >= from.value && note.date <= to.value;
     const noteTitle = note => [note.date, note.lessonTitle].filter(Boolean).join(" · ");
+    const groupLabel = ({id, name}) => [name, id !== name ? id : ""].filter(Boolean).join(" · ");
     const groups = [];
     form.append(actions(fromLabel, toLabel), empty);
 
@@ -412,14 +418,15 @@ globalThis.DashboardArchive = (() => {
         heading.tabIndex = -1;
         const list = element("ul");
         for (const entry of entries) {
-          const {className, destination, previous, status} = entry;
-          const route = status === "remove" ? className + " · Remove link to " + previous.name
-            : !destination ? className + " · Link already removed"
-              : className + " → " + destination.name;
+          const {classId, className, destination, previous, status} = entry;
+          const source = groupLabel({id: classId, name: className});
+          const route = status === "remove" ? source + " · Remove link to " + groupLabel(previous)
+            : !destination ? source + " · Link already removed"
+              : source + " → " + groupLabel(destination);
           const row = element("li");
           row.append(element("strong", route), element("div", noteTitle(entry)));
           if (status === "unchanged" && destination) row.append(element("div", "Already assigned"));
-          if (status === "move") row.append(element("div", "Move from " + previous.name + " to " + destination.name));
+          if (status === "move") row.append(element("div", "Move from " + groupLabel(previous) + " to " + groupLabel(destination)));
           list.append(row);
         }
         const apply = button("Apply assignment", () => run(async (stillOpen) => {
@@ -429,8 +436,9 @@ globalThis.DashboardArchive = (() => {
             if (/after the preview|no longer available|active destination/.test(error.message)) confirmation.replaceChildren();
             throw error;
           }
+          if (!stillOpen()) return;
           try {
-            await loadData();
+            await loadData(stillOpen);
             if (!stillOpen()) return;
             const saved = await call("archiveNoteChoices", {archiveId: meta.id});
             if (!stillOpen()) return;
@@ -452,14 +460,14 @@ globalThis.DashboardArchive = (() => {
 
     for (const group of data.groups) {
       const panel = element("fieldset");
-      const title = group.name === group.id ? group.name : group.name + " · " + group.id;
+      const title = groupLabel(group);
       const [allLabel, all] = checkbox("Select all notes in " + title, false);
       const destinationLabel = element("label", "Assign " + title + " to");
       const destination = element("select");
       destination.setAttribute("aria-label", destinationLabel.textContent);
-      for (const {id, name} of [{id: "", name: "Choose a group"}, ...data.destinations]) {
-        const option = element("option", id && id !== name ? name + " · " + id : name);
-        option.value = id;
+      for (const group of [{id: "", name: "Choose a group"}, ...data.destinations]) {
+        const option = element("option", groupLabel(group));
+        option.value = group.id;
         destination.append(option);
       }
       destination.value = group.suggestedDestinationId;
@@ -474,7 +482,7 @@ globalThis.DashboardArchive = (() => {
         appendArchivedNoteFields(details, note);
         row.append(label, details);
         if (note.destination) {
-          row.append(actions(element("span", "Assigned to " + note.destination.name),
+          row.append(actions(element("span", "Assigned to " + groupLabel(note.destination)),
             button("Remove link", () => makePreview([[note.id, ""]]))));
         }
         panel.append(row);
