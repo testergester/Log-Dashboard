@@ -58,18 +58,18 @@ const {chromium} = require('playwright');
       renderPreviousNotes();
     });
     const noteDates = await page.locator('.previous-note-date').allTextContents();
-    assert.match(noteDates[0],/Sep 1, 2026/);
-    assert.match(noteDates.at(-1),/Oct 6, 2026/);
+    assert.match(noteDates[0],/Oct 6, 2026/);
+    assert.match(noteDates.at(-1),/Sep 1, 2026/);
     assert.match(await page.locator('#previous-records-hint').innerText(),/Latest:.*Oct 6/);
-    const notesAtBottom = () => page.locator('#previous-notes-list').evaluate(el =>
-      el.scrollHeight > el.clientHeight && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1);
-    assert.equal(await notesAtBottom(),true,'newest note is visible after rendering');
-    await page.locator('#previous-notes-list').evaluate(el => { el.scrollTop = 0; });
+    const notesAtTop = () => page.locator('#previous-notes-list').evaluate(el =>
+      el.scrollHeight > el.clientHeight && el.scrollTop <= 1);
+    assert.equal(await notesAtTop(),true,'newest note is visible after rendering');
+    await page.locator('#previous-notes-list').evaluate(el => { el.scrollTop = el.scrollHeight; });
     await summary.click();
     await summary.click();
     await page.waitForFunction(() => {
       const el = document.querySelector('#previous-notes-list');
-      return Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1;
+      return el.scrollTop <= 1;
     });
     await page.evaluate(() => {
       state.attendanceHistory = [{classId: '10A', date: '2026-10-06'}];
@@ -180,11 +180,17 @@ const {chromium} = require('playwright');
       return sanitizeLessonNotes(source).innerHTML;
     });
     assert.equal(safe,'<strong>Safe bold</strong><em>Safe italic</em>');
-    for(const size of [{width:1414,height:827},{width:1153,height:526},{width:1067,height:650},{width:900,height:850},{width:640,height:526},{width:390,height:844}]) {
+    for(const size of [{width:1414,height:827},{width:1153,height:526},{width:1067,height:650},{width:900,height:850},{width:759,height:693},{width:640,height:526},{width:390,height:844}]) {
       await page.setViewportSize(size);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no page overflow at '+size.width);
       const rosterMetrics=await page.locator('.attendance-table-scroll').evaluate(el=>({height:el.clientHeight,content:el.scrollHeight,scrollTop:el.scrollTop}));
       assert.ok(rosterMetrics.height>=rosterMetrics.content-1,'the entire roster expands into page flow at '+size.width);
+      const logLabel = await page.locator('#lesson-notes-label').boundingBox();
+      const toolbar = await page.locator('.lesson-notes-toolbar').boundingBox();
+      const logEditor = await notes.boundingBox();
+      assert.ok(toolbar.y - (logLabel.y + logLabel.height) <= 12, 'formatting toolbar stays beside the Logs label at '+size.width);
+      assert.ok(logEditor.y - (toolbar.y + toolbar.height) <= 12, 'formatting toolbar stays above the Logs editor at '+size.width);
+      assert.ok(Math.abs(logEditor.width - (await page.locator('#lesson-unit').boundingBox()).width) <= 1, 'Logs uses the full form width at '+size.width);
       const historyBox=await history.boundingBox(), editorBox=await page.locator('.lesson-surface').boundingBox();
       assert.ok(historyBox.y+historyBox.height<=editorBox.y+1,'history remains above the lesson editor at '+size.width);
       const viewBox=await page.locator('.view-switch').boundingBox(), dateBox=await page.locator('#chosen-date').boundingBox();
@@ -195,6 +201,13 @@ const {chromium} = require('playwright');
       await page.evaluate(()=>window.scrollTo(0,0));
       await page.screenshot({path:path.join(__dirname,'..','screenshots','dashboard-ui-'+size.width+'.png'),fullPage:true});
     }
+    await page.setViewportSize({width:759,height:693});
+    const savedDraft = await notes.innerHTML();
+    await page.getByRole('tab',{name:'Studio'}).click();
+    assert.equal(await page.locator('#studio-logs-body #lesson-notes').isVisible(),true);
+    assert.equal(await notes.innerHTML(),savedDraft,'switching to Studio preserves the notes');
+    await page.getByRole('tab',{name:'Classic'}).click();
+    assert.equal(await notes.innerHTML(),savedDraft,'switching back preserves the notes');
     await page.setViewportSize({width:507,height:827});
     await page.locator('#week-view-button').click();
     const panel=page.locator('#week-preview');
