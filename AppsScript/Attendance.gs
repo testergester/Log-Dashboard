@@ -115,8 +115,7 @@ function saveChecklist_(request) {
     // One meeting occupies one row. Corrections replace this JSON cell instead
     // of appending a row for every student on every submission.
     const marker = [classId, date, revision, updatedAt, json];
-    if (checklistRowNumber) checklistSheet.getRange(checklistRowNumber, 1, 1, marker.length).setValues([marker]);
-    else checklistSheet.appendRow(marker);
+    writeMeetingRow_(checklistSheet, checklistRowNumber, marker, [1]);
     return {classId: classId, date: date, revision: revision, updatedAt: updatedAt,
       storage: 'json-v1', recordCount: payload.records.length, checklist: payload};
   } finally {

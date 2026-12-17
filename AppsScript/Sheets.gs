@@ -109,6 +109,21 @@ function sheetDate_(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : '';
 }
 
+// Called under the save lock. Sheets can turn 8E-1 into 0.8, breaking
+// the class/date lookup and the match with the original checklist JSON.
+function writeMeetingRow_(sheet, rowNumber, row, classColumns) {
+  const columns = classColumns.filter(function(column) {
+    return /^[+-]?\d+(?:\.\d+)?e[+-]?\d+$/i.test(row[column - 1]);
+  });
+  if (!rowNumber && !columns.length) return sheet.appendRow(row);
+  const target = rowNumber || sheet.getLastRow() + 1;
+  if (!rowNumber && target > sheet.getMaxRows()) sheet.insertRowAfter(target - 1);
+  columns.forEach(function(column) {
+    sheet.getRange(target, column).setNumberFormat('@');
+  });
+  sheet.getRange(target, 1, 1, row.length).setValues([row]);
+}
+
 function findDateRow_(sheet, classId, date) {
   const matches = findDateRows_(sheet, classId, date);
   return matches.length ? matches[0] : 0;

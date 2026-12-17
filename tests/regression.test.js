@@ -574,6 +574,7 @@ function testGuestChecklistSave() {
   context.timetableRows_ = sheet => sheet.getRange(2,1).getDisplayValues();
   Object.assign(context, {studentIdLinks_: () => new Map(), currentStudentId_: (_, id) => id});
   vm.runInContext(backend('Attendance.gs'), context);
+  context.writeMeetingRow_ = vm.runInNewContext(backend('Sheets.gs') + '\nwriteMeetingRow_');
   const saved = context.saveChecklist_({checklist: {classId: '8E', date: '2026-09-24', records: [
     {studentId: 'home', attendance: 'present', participation: 0, note: ''},
     {studentId: 'guest', attendance: 'present', participation: 0, note: ''}
@@ -613,6 +614,7 @@ function testArchivedStudentChecklistCorrection() {
   context.timetableRows_ = sheet => sheet.getRange(2,1).getDisplayValues();
   Object.assign(context, {studentIdLinks_: () => new Map(), currentStudentId_: (_, id) => id});
   vm.runInContext(backend('Attendance.gs'), context);
+  context.writeMeetingRow_ = vm.runInNewContext(backend('Sheets.gs') + '\nwriteMeetingRow_');
   const saved = context.saveChecklist_({checklist: {classId: '8E', date: '2026-09-24', revision: 'old', records: [
     {studentId: 'archived', attendance: 'present', participation: 1, note: 'Corrected'}]}});
   assert.equal(saved.checklist.records[0].studentName, 'Archived Student');

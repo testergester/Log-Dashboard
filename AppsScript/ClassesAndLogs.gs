@@ -149,8 +149,7 @@ function saveLog_(request) {
     const details = lessonDetails_(input, previous);
     const meeting = classMeetingsFromRow_(classRow).find(function(item) { return item.weekday === lessonDay; });
     const row = [classId, date, previous ? previous[2] : classRow[1], previous ? previous[3] : classRow[2], previous ? previous[4] : meeting ? meeting.start : classRow[4], previous ? previous[5] : meeting ? meeting.end : classRow[5], previous ? previous[6] : meeting ? meeting.room : classRow[6], notes, rating, timestamp_(), lessonType, lessonStatus].concat(lessonDetailCells_(details));
-    if (rowNumber) logSheet.getRange(rowNumber, 1, 1, row.length).setValues([row]);
-    else logSheet.appendRow(row);
+    writeMeetingRow_(logSheet, rowNumber, row, [1, 3]);
     return {classId: classId, date: date, className: row[2], subject: row[3],
       start: storedTime_(row[4]), end: storedTime_(row[5]), room: row[6],
       notes: String(input.notes == null ? '' : input.notes).trim(), rating: rating || null,
